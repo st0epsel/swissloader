@@ -1,0 +1,58 @@
+# Tricks for a large, good-looking and fast landscape
+
+The goal: 60 pictures per second on a laptop, good from 1 m above the grass to the mountains 40 km away. The column "State" says what exists today; steps refer to the [plan](plan.md).
+
+**The rule behind all of them:** effort in proportion to the size on the screen. Every step between levels has to be invisible, otherwise the eye notices the trick and not the landscape.
+
+## Draw less
+
+| Trick | How | State |
+|---|---|---|
+| Only what the camera sees | Everything is sorted into cells. A cell outside the four sides of the camera's view is skipped as a whole, then single trees are tested | done: ground, trees, plants, horizon |
+| Grass only ahead | The patch of grass lies in front of the camera, not around it: about half the blades for the same reach | done |
+| Hidden behind hills | Once per picture a skyline is computed from the terrain on the processor: for each direction the steepest angle up to each distance. Cells whose top is below it are skipped | done. In 8 test views no pixel changed, with 10 to 88 % fewer distant trees |
+| Never visible | The loader computes which distant slopes can be seen from anywhere in the flying area. The others aren't in the file | done: 26 % of the distant slopes are left out |
+| Hidden behind houses and trees | Occlusion queries of the graphics card arrive a picture late, and three.js only offers them with WebGPU ([forum](https://discourse.threejs.org/t/in-three-js-have-occlusion-culling/15076.md)). Hills hide far more here | not planned |
+| Fewer draw calls | Copies of a shape in one call (instancing) | done |
+| Shadows only once | Nothing that casts a shadow moves, so one large shadow picture is drawn at the start | done with two pictures: a fine one around the camera, drawn again every 42 m, and a coarse one of the area |
+| Fewer pixels | The sharpness follows the frame rate | done, not yet tried on a real graphics card |
+
+## Simpler with distance
+
+| Trick | How | State |
+|---|---|---|
+| Terrain in pieces | Each piece leaves out points with distance (fine tiles 1, 2, 4, 20; the others 1, 5, 25). Skirts at the edges hide the gaps between levels. [CDLOD](https://github.com/tschie/terrain-cdlod) and [clipmaps](https://hhoppe.com/geomclipmap.pdf) blend levels smoothly, for more effort | done, without blending |
+| Far mountains as a wheel | One mesh of rings and spokes around the area. Cells grow with distance, so all look equally large. One draw call | done |
+| Painted horizon | A picture on a cylinder. Cheaper, but it doesn't move against the foreground: over 3 km of flight a mountain 10 km away should turn by 17°. The wheel costs little and moves correctly | not used |
+| Curved earth and refraction | Lowers a mountain at 40 km by 109 m | done, in the file |
+| Trees: mesh, simpler mesh, picture | Between two levels, one shows the pixels that the other leaves out, over 14 to 30 m, so nothing jumps | done |
+| Pictures from several sides | 8 directions and 2 heights for each tree, two neighbours mixed. [Octahedral pictures](https://discourse.threejs.org/t/a-forest-of-octahedral-impostors/85735) have more views, for more memory | done |
+| Grass: fewer but wider blades | [Ghost of Tsushima](https://gdcvault.com/play/1027214/) is reported to do the same | done, two levels |
+
+## Look the same near and far
+
+| Trick | How | State |
+|---|---|---|
+| One light for all levels | The tree pictures store colour and direction of the surface, not finished light. Mesh and picture then use the same formula | done |
+| Everything from one sky | Picture, sun, light from all sides, haze and reflections come from the same photographed sky ([Poly Haven](https://polyhaven.com)) | done, three skies |
+| Haze | Distance turns things blue-grey, in the colour of the sky at the horizon in that direction; denser in the valley | done |
+| Colour from the photo | Grass and ground take the colour of the aerial photo, so there is no visible border where they end | done |
+
+## No flicker
+
+| Trick | How | State |
+|---|---|---|
+| Leaves don't get thinner with distance | Smaller versions of a cut-out picture lose their leaves ([Castaño](https://www.ludicon.com/castano/blog/articles/computing-alpha-mipmaps/)). The share is raised again with each level | done |
+| Soft leaf edges | The edge covers part of a pixel's samples (alpha to coverage) in place of all or nothing | done |
+| No shadow picture on leaves | Moving leaves run through a fixed shadow picture and flash. In its place each leaf knows how deep it is inside the crown | done |
+| Leaves must not make the image see-through | A partly covered leaf edge also wrote its share into the transparency of the whole image, so the light page background shone through as sparkling dots. Now this share stays as it is | done: half as many pixels that jump between two pictures |
+| Averaging over several pictures (TAA) | Very smooth, but smears at racing speed | not planned |
+
+## Place things believably
+
+| Trick | How | State |
+|---|---|---|
+| Maps of density, not lists | As in [Horizon Zero Dawn](https://www.guerrilla-games.com/read/gpu-based-procedural-placement-in-horizon-zero-dawn): kind of ground, slope, height and distance to roads give the probability of each thing | in part; step 3 |
+| Same input, same result | Everything random comes from the seed | done |
+| Effort where one flies | Full detail near the course, less beside it | step 3 |
+| Nothing impossible | No tree in a house, no grass on a road, no fir in water: checked after placing | in part; step 3 |

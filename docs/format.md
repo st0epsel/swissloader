@@ -1,0 +1,56 @@
+# Landscape format, version 1
+
+The interface between the map loader and AircraftSim. The loader writes a folder, the simulator only reads it. Neither imports the other. `maploader check NAME` tests a folder ([format.py](../src/maploader/format.py), only needs NumPy, so the simulator can use a copy).
+
+## Rules
+
+- A landscape is a **folder** `<name>/` with `landscape.json` and files next to it, no folders inside. It is moved or packed as a whole.
+- **Coordinates:** metres `east`, `north`, `up` from the origin in the middle of the area. North is grid north. `place` says where the origin is on earth.
+- **Files with numbers** are little-endian, without a header: `.f32` (float32) or `.u8` (uint8). Rows of a grid go from south to north, values in a row from west to east.
+- **What can be hit is in the file.** A program that draws may add only what can't be hit, like grass.
+- An unknown field is an error, an unknown `format` too. A change that old programs can't read raises `format`.
+- `revision` is a fingerprint of everything. Recordings and race times refer to it.
+
+## landscape.json
+
+| Field | Meaning |
+|---|---|
+| `format`, `name`, `title`, `seed` | 1; the folder's name; for the menu; of everything random |
+| `sources` | has to be shown on the screen |
+| `place` | `crs`, `east`, `north`, `altitude` of the origin |
+| `size` | side of the square area |
+| `sun` | direction to the sun in the aerial photo: east, north, up |
+| `area` | the whole area, coarse |
+| `tiles` | fine tiles on top of it |
+| `horizon` | distant terrain, or `null` |
+| `skies` | skies whose sun fits the photo |
+| `tables` | lists of things: `file`, `count`, `columns` |
+| `tree_kinds` | how each kind of tree is grown: `shape`, `seed`, `tall`, `tint` |
+| `meshes` | triangles, three rows each: `file`, `count`, `columns`, `solid` |
+| `models` | shapes for tables of the same name: `file`, `vertices`, `indices`, `picture`, `solid` |
+| `textures` | close-up textures with their mean colour (linear); files `<name>.jpg`, `<name>_n.jpg` |
+| `course` | the line for which the fine tiles were made, with `clear`: its smallest distance from trees and houses; or `null` |
+| `revision`, `files` | fingerprint; length of every file |
+
+**`area`:** `heights` every `step` metres (`f32`, *n* × *n*, *n* = size / step + 1). `ground` on the same grid: `u8` × 4, the shares of grass, gravel, woods and rock. `water` on the same grid: `u8`, or `null`; the terrain there is the water's surface. `photo`: a picture of the whole area, north up.
+
+**`tiles`:** `size`, `step`, `ground_step` and `photo_step` hold for all tiles in `list`. Each has `at` (column from the west, row from the south, from 0), `heights`, `ground` and `photo` like the area. Where there is a tile, its heights count, otherwise those of the area. At the outer rim of the fine part both agree.
+
+**`horizon`:** `spokes` × `rings` points between the radii `inner` and `outer`, which grow by the same factor from ring to ring. `heights` (`f32`, ring by ring from the inside, spokes clockwise from north) already contain the curvature of the earth. `seen` (`u8`) is 0 where a point can't be seen from the area. `photo` has the same layout: clockwise from left to right, outwards from bottom to top. `water` with `width` and `height`, or `null`.
+
+**`skies`:** `picture` is the upper half of the sky, clockwise from left to right, zenith at the top. Its left edge points to `turn` (radians clockwise from north), and white means the brightness `white`. `sun`: direction. `beam`: light of the sun on a surface facing it. `light`: light of the rest of the sky and of the ground as spherical harmonics up to the second order, for `east north up`, so that a surface shines with colour × (`light` + `beam` / π × cosine). `haze`: colour at the horizon in 32 directions clockwise from north. `shadows`: strength of the clouds' shadows.
+
+**Tables**
+
+| Table | Columns | Solid as |
+|---|---|---|
+| `trees` | `east north up height kind turn wide trunk crown` | vertical cylinder of radius `trunk`; whether the crown (radius `crown`) counts is up to the simulator |
+| `rock`, `fern`, `shrub` | `east north up size turn tilt` | `rock`: its model; the others not |
+
+`turn` is in radians, counter-clockwise seen from above. `wide` stretches a tree sideways.
+
+**Meshes** `houses` (detailed) and `around` (coarse) have the columns `east north up`, the normal `nx ny nz`, `u v` in metres, and `material`: 0 plaster, 1 wood, 2 tiles, 3 glass, 4 white, 5 shutter, 6 stone. For plaster the decimals are the height in metres / 100 above which the wall is wood.
+
+## Courses
+
+Gates, own objects and laps stay in a map file of the simulator with `"landscape": "<name>"`, so several courses can share one landscape. Its gates get a `look`, and the course can choose a `sky`. These three fields don't exist in the simulator yet.

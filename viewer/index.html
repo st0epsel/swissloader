@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Landscape</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #9fc0dc; font: 14px/1.45 system-ui, sans-serif; }
+  canvas { display: block; }
+  #info, #keys, #source { position: fixed; color: #fff; text-shadow: 0 1px 3px #000b; pointer-events: none; }
+  #info { left: 14px; top: 12px; white-space: pre; font-variant-numeric: tabular-nums; }
+  #keys { right: 14px; top: 12px; text-align: right; white-space: pre; }
+  #source { right: 14px; bottom: 8px; font-size: 12px; }
+</style>
+<script type="importmap">{ "imports": { "three": "./vendor/three/three.module.js" } }</script>
+</head>
+<body>
+<div id="info">Loading …</div>
+<div id="keys">Space  fly along / look around freely
+W A S D, Q E, mouse drag  move (Shift: faster)
+Up / Down  height above the ground
+Left / Right  speed
+X  invented detail on / off (off: only the real data)
+K  next sky
+R  automatic sharpness on / off
+M  measure one round
+H  hide texts</div>
+<div id="source"></div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

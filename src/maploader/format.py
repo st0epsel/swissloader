@@ -1,0 +1,138 @@
+"""Writes and checks landscapes. See docs/format.md. Only needs NumPy."""
+
+from __future__ import annotations
+
+import json
+from hashlib import sha256
+from pathlib import Path
+
+import numpy as np
+
+FORMAT = 1
+FIELDS = {
+    "format", "name", "title", "seed", "sources", "place", "size", "sun", "area", "tiles",
+    "horizon", "skies", "tables", "tree_kinds", "meshes", "models", "textures", "course",
+    "revision", "files",
+}  # fmt: skip
+TREES = ("east", "north", "up", "height", "kind", "turn", "wide", "trunk", "crown")
+THINGS = ("east", "north", "up", "size", "turn", "tilt")
+CORNERS = ("east", "north", "up", "nx", "ny", "nz", "u", "v", "material")
+
+
+def raw(path: Path, a, kind="<f4"):
+    path.write_bytes(np.ascontiguousarray(a).astype(kind).tobytes())
+
+
+def _state(folder: Path) -> tuple[dict[str, int], str]:
+    files = sorted(p for p in folder.iterdir() if p.is_file() and p.name != "landscape.json")
+    total = sha256()
+    for p in files:
+        total.update(p.name.encode() + b"\0" + sha256(p.read_bytes()).digest())
+    return {p.name: p.stat().st_size for p in files}, total.hexdigest()[:16]
+
+
+def finish(folder: Path, info: dict) -> dict:
+    """Writes ``landscape.json`` for the files that are in the folder."""
+    files, stamp = _state(folder)
+    plain = json.dumps(info, sort_keys=True).encode()
+    info = {"format": FORMAT, **info, "files": files}
+    info["revision"] = sha256(stamp.encode() + plain).hexdigest()[:12]
+    text = json.dumps(info, indent=1, ensure_ascii=False) + "\n"
+    (folder / "landscape.json").write_text(text, encoding="utf-8")
+    return info
+
+
+def check(folder: Path) -> list[str]:
+    """What is wrong with a landscape; empty if nothing is."""
+    try:
+        info = json.loads((folder / "landscape.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return [f"landscape.json can't be read: {e}"]
+    if not isinstance(info, dict) or info.get("format") != FORMAT:
+        return ["not a landscape of format 1"]
+    bad = [f"unknown field {k}" for k in sorted(info.keys() - FIELDS)]
+    bad += [f"{k} is missing" for k in sorted(FIELDS - info.keys())]
+    if bad:
+        return bad
+    if info["name"] != folder.name.removeprefix(".").removesuffix(".part"):
+        bad.append(f"the folder is called {folder.name}, the landscape {info['name']}")
+    files, stamp = _state(folder)
+    for name in sorted(files.keys() ^ info["files"].keys()):
+        bad.append(f"{name} is {'not listed' if name in files else 'missing'}")
+    plain = {k: v for k, v in info.items() if k not in ("format", "files", "revision")}
+    plain = json.dumps(plain, sort_keys=True).encode()
+    if info["revision"] != sha256(stamp.encode() + plain).hexdigest()[:12]:
+        bad.append("the files don't fit the revision: something was changed")
+
+    def numbers(name, count, what, kind="<f4"):
+        if name not in files:
+            bad.append(f"{what}: there is no file {name}")
+            return None
+        if files[name] != count * np.dtype(kind).itemsize:
+            bad.append(f"{what}: {name} has the wrong length")
+            return None
+        a = np.frombuffer((folder / name).read_bytes(), kind)
+        if kind == "<f4" and not np.isfinite(a).all():
+            bad.append(f"{what}: {name} has values that aren't numbers")
+        return a
+
+    def there(name, what):
+        if name not in files:
+            bad.append(f"{what}: there is no file {name}")
+
+    size, area, tiles = info["size"], info["area"], info["tiles"]
+    m = round(size / area["step"]) + 1
+    numbers(area["heights"], m * m, "area")
+    numbers(area["ground"], 4 * m * m, "area", "u1")
+    there(area["photo"], "area")
+    if area["water"]:
+        numbers(area["water"], m * m, "area", "u1")
+    count, places = round(size / tiles["size"]), set()
+    n, k = (round(tiles["size"] / tiles[s]) + 1 for s in ("step", "ground_step"))
+    for t in tiles["list"]:
+        what = f"tile {t['at']}"
+        numbers(t["heights"], n * n, what)
+        numbers(t["ground"], 4 * k * k, what, "u1")
+        there(t["photo"], what)
+        if not all(0 <= v < count for v in t["at"]):
+            bad.append(f"{what}: lies outside the area")
+        if tuple(t["at"]) in places:
+            bad.append(f"{what}: is there twice")
+        places.add(tuple(t["at"]))
+    if h := info["horizon"]:
+        numbers(h["heights"], h["spokes"] * h["rings"], "horizon")
+        numbers(h["seen"], h["spokes"] * h["rings"], "horizon", "u1")
+        there(h["photo"], "horizon")
+        if h["water"]:
+            numbers(h["water"]["file"], h["water"]["width"] * h["water"]["height"], "horizon", "u1")
+    if not info["skies"]:
+        bad.append("no sky")
+    for s in info["skies"]:
+        there(s["picture"], f"sky {s['name']}")
+        shapes = [np.shape(s[k]) for k in ("sun", "beam", "light", "haze")]
+        if shapes != [(3,), (3,), (9, 3), (32, 3)]:
+            bad.append(f"sky {s['name']}: wrong number of values")
+    if c := info["course"]:
+        numbers(c["file"], 3 * c["count"], "course")
+    for name in info["textures"]:
+        there(f"{name}.jpg", "textures")
+        there(f"{name}_n.jpg", "textures")
+    for name, t in [*info["tables"].items(), *info["meshes"].items()]:
+        a = numbers(t["file"], t["count"] * len(t["columns"]), name)
+        want = CORNERS if name in info["meshes"] else TREES if name == "trees" else THINGS
+        if tuple(t["columns"]) != want:
+            bad.append(f"{name}: the columns have to be {' '.join(want)}")
+        elif a is not None and name == "trees" and len(a):
+            a = a.reshape(-1, len(TREES))
+            if a[:, 4].min() < 0 or a[:, 4].max() >= len(info["tree_kinds"]):
+                bad.append("trees: a kind that doesn't exist")
+            if a[:, [3, 6, 7, 8]].min() <= 0:
+                bad.append("trees: sizes have to be larger than 0")
+            if abs(a[:, :2]).max() > size / 2:
+                bad.append("trees: some stand outside the area")
+    for name, m in info["models"].items():
+        if m["file"] not in files or files[m["file"]] != 32 * m["vertices"] + 4 * m["indices"]:
+            bad.append(f"model {name}: {m['file']} is missing or has the wrong length")
+        if name not in info["tables"]:
+            bad.append(f"model {name}: there is no table of this name")
+    return bad
