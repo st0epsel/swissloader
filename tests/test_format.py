@@ -16,10 +16,15 @@ def small(folder):
     raw = lambda name, a, kind="<f4": format.raw(folder / name, a, kind)
     raw("area.f32", rng.random((51, 51)))
     raw("area.u8", np.zeros((51, 51, 4)), "u1")
+    raw("area_c.u8", np.zeros((51, 51, 4)), "u1")
+    raw("t_c.u8", np.zeros((201, 201, 4)), "u1")
     raw("water.u8", np.zeros((51, 51)), "u1")
     raw("t.f32", rng.random((101, 101)))
     raw("t.u8", np.zeros((201, 201, 4)), "u1")
-    raw("trees.f32", [[1, 2, 0, 12, 1, 0.5, 1, 0.2, 3], [-9, 5, 0, 8, 0, 2.5, 1, 0.2, 3]])
+    raw(
+        "trees.f32",
+        [[1, 2, 0, 12, 1, 0.5, 1, 0.2, 3, 1, 0], [-9, 5, 0, 8, 0, 2.5, 1, 0.2, 3, 1, 0]],
+    )
     raw("rock.f32", [[1, 2, 0, 1, 0, 0]])
     raw("m.bin", np.zeros(8 * 3 + 3))
     raw("houses.f32", np.zeros((3, 9)))
@@ -33,9 +38,10 @@ def small(folder):
         "place": {"crs": "EPSG:2056", "east": 0, "north": 0, "altitude": 400.0},
         "size": 100.0, "sun": [0, 0, 1],
         "area": {"step": 2.0, "heights": "area.f32", "ground": "area.u8", "photo": "area.jpg",
-                 "water": "water.u8"},
+                 "cover": "area_c.u8", "water": "water.u8"},
         "tiles": {"size": 50.0, "step": 0.5, "ground_step": 0.25, "photo_step": 0.2,
-                  "list": [{"at": [1, 0], "heights": "t.f32", "ground": "t.u8", "photo": "t.jpg"}]},
+                  "list": [{"at": [1, 0], "heights": "t.f32", "ground": "t.u8", "cover": "t_c.u8",
+                            "photo": "t.jpg"}]},
         "horizon": None,
         "skies": [{"name": "a", "title": "A", "picture": "sky.jpg", "white": 3.0, "turn": 0.0,
                    "sun": [0, 0, 1], "beam": [1, 1, 1], "light": [[0, 0, 0]] * 9,
@@ -68,7 +74,7 @@ def _rewrite(folder, change):
     (lambda f: (f / "new.txt").write_text("x"), "not listed"),
     (lambda f: (f / "area.jpg").write_bytes(b"Picture"), "revision"),
     (lambda f: (f / "landscape.json").write_text("{"), "can't be read"),
-    (lambda f: (f / "landscape.json").write_text('{"format": 2}'), "format 1"),
+    (lambda f: (f / "landscape.json").write_text('{"format": 1}'), "format 2"),
     (lambda f: f.rename(f.with_name("two")), "is called"),
 ])  # fmt: skip
 def test_damaged_copies(tmp_path, damage, expected):

@@ -3,6 +3,8 @@
 import * as THREE from "three";
 import { END, NOISE, U, material } from "./common.js";
 
+export const SURFACES = ["grass", "gravel", "forest", "rock", "cliff", "scree", "soil", "snow"]; // layers of the close-up textures
+const BLUR = 0.0035; // height error per distance that nobody sees: one or two pixels
 const shared = new Map();
 function indices(cells, stride) { // of a square piece with skirts; the same for all pieces of this size
   const key = `${cells} ${stride}`; if (shared.has(key)) return shared.get(key);
@@ -25,55 +27,97 @@ function piece(h, n, step, i0, j0, cells, x0, z0, layer, deep) { // rows go nort
   return { g, low, high, x: x0 + (j0 + cells / 2) * step, z: z0 - (i0 + cells / 2) * step, half: cells * step / 2 };
 }
 
+// How far the ground lies from a mesh that only uses every stride-th point: 2.5 times the usual distance. Not the largest
+// one, or a single notch would keep a whole piece fine; its light and shade are drawn per pixel anyway.
+function errorOf(h, n, i0, j0, cells, stride) {
+  let sum = 0, n2 = 0; if (stride === 1) return 0;
+  for (let i = 0; i < cells; i += stride) for (let j = 0; j < cells; j += stride) {
+    const o = (i0 + i) * n + j0 + j, a = h[o], b = h[o + stride], c = h[o + stride * n], d = h[o + stride * n + stride];
+    for (let p = 0; p <= stride; p++) for (let q = 0; q <= stride; q++) { const f = q / stride, g = p / stride, y = f + g < 1 ? a + (b - a) * f + (c - a) * g : d + (c - d) * (1 - f) + (b - d) * (1 - g); sum += (h[o + p * n + q] - y) ** 2; n2++; }
+  }
+  return 2.5 * Math.sqrt(sum / n2);
+}
+
 export function groundUniforms(info, tex) { // for everything that looks up the ground: also grass
-  return { uTiles: { value: tex.lookup }, uPhotoT: { value: tex.tilePhoto }, uKindsT: { value: tex.tileKinds }, uPhotoA: { value: tex.area }, uKindsA: { value: tex.areaKinds }, uWaterA: { value: tex.areaWater } };
+  return { uTiles: { value: tex.lookup }, uPhotoT: { value: tex.tilePhoto }, uKindsT: { value: tex.tileKinds }, uPhotoA: { value: tex.area }, uKindsA: { value: tex.areaKinds }, uCoverT: { value: tex.tileCover }, uCoverA: { value: tex.areaCover }, uShapeT: { value: tex.tileShape }, uShapeA: { value: tex.areaShape }, uWaterA: { value: tex.areaWater } };
 }
 
 export function buildTerrain(info, d, tex) {
-  const S = info.size, group = new THREE.Group(), T = info.tiles, names = ["grass", "gravel", "forest", "rock"], pieces = [];
+  const S = info.size, group = new THREE.Group(), T = info.tiles, names = SURFACES, pieces = [];
   const mat = material({ side: THREE.FrontSide, uniforms: { ...groundUniforms(info, tex), uSurface: { value: tex.surfaces }, uBump: { value: tex.bumps }, uAt: { value: T.list.map((t) => new THREE.Vector2(...t.at)) }, uMean: { value: names.map((k) => new THREE.Vector3(...info.textures[k])) } },
-    vertex: "attribute vec4 shape; varying vec3 vP, vN; flat varying float vL; void main() { vP = position; vN = shape.xyz; vL = shape.w; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }",
-    fragment: `varying vec3 vP, vN; flat varying float vL; uniform highp sampler2DArray uPhotoT, uKindsT, uSurface, uBump; uniform sampler2D uPhotoA, uKindsA, uWaterA; uniform vec3 uMean[4]; uniform vec2 uAt[${T.list.length}]; ${NOISE}
-      vec3 tx(float k, vec2 p) { return texture(uSurface, vec3(p, k)).rgb; }
-      vec3 two(float k, vec2 p) { return mix(tx(k, p), tx(k, p.yx * 0.37 + 0.31), 0.45); } // two sizes, so that it doesn't repeat visibly
+    vertex: "attribute vec4 shape; varying vec3 vP; flat varying float vL; void main() { vP = position; vL = shape.w; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }",
+    fragment: `varying vec3 vP; flat varying float vL; uniform highp sampler2DArray uPhotoT, uKindsT, uCoverT, uShapeT, uSurface, uBump; uniform sampler2D uPhotoA, uKindsA, uCoverA, uShapeA, uWaterA; uniform vec3 uMean[${names.length}]; uniform vec2 uAt[${T.list.length}]; ${NOISE}
+      const vec3 GREY = vec3(0.3, 0.5, 0.2);
+      vec3 tx(int k, vec2 p) { return texture(uSurface, vec3(p, float(k))).rgb; }
+      float lum(int k, vec2 p) { return dot(tx(k, p), GREY) / dot(uMean[k], GREY); } // structure of a texture without its colour, 1 on average
+      vec3 bump(int k, vec2 p) { return texture(uBump, vec3(p, float(k))).rgb * 2.0 - 1.0; }
+      // The same texture at two turned places, mixed in patches: no visible repetition.
+      vec4 patches(int k, vec2 p) { // structure, and its slopes
+        float m = smoothstep(0.35, 0.65, noise(p * 0.45)); vec2 q = mat2(0.8, 0.6, -0.6, 0.8) * p * 0.83 + 0.37; vec3 a = bump(k, p), b = bump(k, q); b.xy = mat2(0.8, -0.6, 0.6, 0.8) * b.xy;
+        return vec4(mix(lum(k, p), lum(k, q), m), mix(a, b, m).xy, 1.0); }
+      // Rock from three sides, at the sizes given by s [m]: structure and the push of the surface.
+      vec4 stone(int k, vec3 p, vec3 w, float s) { vec3 v = p / s;
+        vec4 r = vec4(0.0); if (w.x > 0.02) { vec3 b = bump(k, v.zy); r += vec4(lum(k, v.zy), 0.0, b.y, b.x) * w.x; } if (w.z > 0.02) { vec3 b = bump(k, v.xy); r += vec4(lum(k, v.xy), b.x, b.y, 0.0) * w.z; } if (w.y > 0.02) { vec3 b = bump(k, v.xz); r += vec4(lum(k, v.xz), b.x, 0.0, b.y) * w.y; } return r; }
       void main() {
-        vec2 e = vec2(vP.x, -vP.z) / ${S.toFixed(1)} + 0.5, at = (e * ${(info.nArea - 1).toFixed(1)} + 0.5) / ${info.nArea.toFixed(1)}; vec4 k; vec3 photo; bool fine = vL > -0.5;
-        if (fine) { vec2 q = e * ${(S / T.size).toFixed(1)}, t = clamp(q - uAt[int(vL + 0.5)], 0.0, 1.0);
-          k = textureGrad(uKindsT, vec3((t * ${(info.nKinds - 1).toFixed(1)} + 0.5) / ${info.nKinds.toFixed(1)}, vL), dFdx(q), dFdy(q)); photo = textureGrad(uPhotoT, vec3(t.x, 1.0 - t.y, vL), dFdx(q), dFdy(q)).rgb; }
-        else { k = texture2D(uKindsA, at); photo = texture2D(uPhotoA, e).rgb; }
-        float wet = texture2D(uWaterA, at).r * smoothstep(0.9, 0.97, normalize(vN).y), far = distance(cameraPosition, vP), direct = mix(1.0, sunlit(vP, normalize(vN)), fine ? 0.92 : far < 220.0 ? 0.7 : 0.45) * cloud(vP);
-        vec3 c, n = normalize(vN);
+        vec2 e = vec2(vP.x, -vP.z) / ${S.toFixed(1)} + 0.5, at = (e * ${(info.nArea - 1).toFixed(1)} + 0.5) / ${info.nArea.toFixed(1)}; vec4 k, more, shape; vec3 photo; bool fine = vL > -0.5;
+        if (fine) { vec2 q = e * ${(S / T.size).toFixed(1)}, t = clamp(q - uAt[int(vL + 0.5)], 0.0, 1.0), dx = dFdx(q), dy = dFdy(q); vec3 u = vec3((t * ${(info.nKinds - 1).toFixed(1)} + 0.5) / ${info.nKinds.toFixed(1)}, vL);
+          k = textureGrad(uKindsT, u, dx, dy); more = textureGrad(uCoverT, u, dx, dy); shape = textureGrad(uShapeT, vec3((t * ${(T.size / T.step).toFixed(1)} + 0.5) / ${(T.size / T.step + 1).toFixed(1)}, vL), dx, dy); photo = textureGrad(uPhotoT, vec3(t.x, 1.0 - t.y, vL), dx, dy).rgb; }
+        else { k = texture2D(uKindsA, at); more = texture2D(uCoverA, at); shape = texture2D(uShapeA, at); photo = texture2D(uPhotoA, e, 2.2 * uDetail * (1.0 - smoothstep(40.0, 160.0, distance(cameraPosition, vP)))).rgb; } // close up its pixels would only be a blur: the textures below take over
+        vec3 n = normalize(shape.xyz * 2.0 - 1.0), plain = n; float far = distance(cameraPosition, vP), wet = texture2D(uWaterA, at).r * smoothstep(0.9, 0.97, n.y), direct = sunlit(vP, n) * cloud(vP); vec3 c;
         if (wet > 0.99) c = water(vP, photo * 0.55, direct);
         else {
-          float close = uDetail * (1.0 - smoothstep(40.0, 170.0, far)); vec2 p = vP.xz; vec3 made = photo, nn = vec3(0.0); float fF = 0.0, fR = 0.0;
-          float edge = (noise(p * 2.3) + noise(p * 7.0) - 1.0) * 0.45; // the texture decides where the border between two kinds runs
-          fF = smoothstep(0.35, 0.65, k.b + edge * step(0.02, k.b)); fR = smoothstep(0.3, 0.7, k.a + edge * step(0.02, k.a)); float fG = smoothstep(0.3, 0.7, k.g + edge * step(0.02, k.g));
-          if (far < 170.0 || fF + fR > 0.01) {
-            vec3 grass = photo * mix(vec3(1.0), two(0.0, p / 1.7) / uMean[0], 0.75) * (0.86 + 0.28 * noise(p * 0.35)), gravel = photo * mix(vec3(1.0), two(1.0, p / 2.2) / uMean[1], 0.8);
-            vec3 forest = two(2.0, p / 2.4) * vec3(0.75, 0.82, 0.62) * (0.7 + 0.6 * noise(p * 0.4)); forest = mix(forest, vec3(0.045, 0.075, 0.02), 0.65 * smoothstep(0.45, 0.75, noise(p * 0.7) * 0.6 + noise(p * 3.1) * 0.4));
-            made = mix(mix(grass, forest, fF), gravel, fG); vec3 rn = vec3(0.0);
-            if (k.a > 0.01) { vec3 w = pow(abs(n), vec3(4.0)); w /= w.x + w.y + w.z; vec3 v = vP / 5.0; vec3 r = tx(3.0, v.zy) * w.x + two(3.0, v.xz) * w.y + tx(3.0, v.xy) * w.z; float lum = dot(r, vec3(0.4, 0.4, 0.2)) / dot(uMean[3], vec3(0.4, 0.4, 0.2));
-              float big = dot(tx(3.0, vec2(v.x + v.z, v.y) * 0.13), vec3(0.4, 0.4, 0.2)) / dot(uMean[3], vec3(0.4, 0.4, 0.2)); // a second, large structure for walls of rock
-              vec3 rock = mix(vec3(0.27, 0.265, 0.24), vec3(0.10, 0.12, 0.06), smoothstep(0.5, 0.8, noise(p * 0.5 + vP.y * 0.3))) * mix(1.0, lum, 0.9) * mix(1.0, big, 0.6);
-              rn = (texture(uBump, vec3(v.zy, 3.0)).rgb * w.x + texture(uBump, vec3(v.xz, 3.0)).rgb * w.y + texture(uBump, vec3(v.xy, 3.0)).rgb * w.z) * 2.0 - 1.0; made = mix(made, mix(photo, rock, fine ? 1.0 : 0.6), fR); }
-            if (far < 170.0) nn = mix(mix(mix(texture(uBump, vec3(p / 1.7, 0.0)).rgb, texture(uBump, vec3(p / 2.4, 2.0)).rgb, fF), texture(uBump, vec3(p / 2.2, 1.0)).rgb, fG) * 2.0 - 1.0, rn, fR) * close * mix(1.0, 1.6, fR);
+          float close = uDetail * (1.0 - smoothstep(60.0, 220.0, far)); vec2 p = vP.xz; float hollow = smoothstep(0.15, 0.55, shape.a);
+          float edge = (noise(p * 2.3) + noise(p * 7.0) - 1.0) * 0.5 * close; // the border between two kinds is ragged
+          #define SHARE(x) smoothstep(0.3, 0.7, (x) + edge * step(0.02, x))
+          float fF = SHARE(k.b), fR = SHARE(k.a), fG = SHARE(k.g), fC = SHARE(more.r), fD = SHARE(more.g), fS = SHARE(more.b); vec3 push = vec3(0.0); float form = 1.0;
+          vec3 made = photo; float open = mix(1.0, more.a, 0.85); // what the crowns above leave of the sky
+          vec3 w = pow(abs(n), vec3(5.0)); w /= w.x + w.y + w.z; float lean = 1.0 - smoothstep(0.6, 0.82, n.y); // on slopes, structures seen from the side
+          if (uDetail > 0.5 && k.r > 0.01 && far < 1500.0) { // tufts and patches of a meadow, which the photo no longer resolves
+            float show = k.r * (1.0 - smoothstep(500.0, 1500.0, far)), a = noise(p * 0.55 + vP.y * 0.4) * 0.5 + noise(p * 1.4 + vP.y) * 0.3 + noise(p * 4.1 + vP.y * 2.0) * 0.2; vec4 tuft = patches(0, p / 7.0); tuft = vec4(tuft.x, tuft.y, 0.0, -tuft.z); if (lean > 0.01) tuft = mix(tuft, stone(0, vP, w, 7.0), lean); float s = 1.0 + 1.1 * (tuft.x - 1.0) + 1.7 * (patches(0, (p + vP.y * 0.7) / 33.0).x - 1.0); s = clamp(s, 0.35, 1.8); push += tuft.yzw * 0.9 * show * (1.0 - smoothstep(200.0, 600.0, far));
+            made *= mix(vec3(1.0), mix(vec3(1.24, 1.16, 0.98), vec3(0.66, 0.78, 0.64), smoothstep(0.2, 0.8, a)) * mix(1.0, s, 0.95), show); }
+          if (close > 0.0) { // small structure of the soft ground
+            float s = 0.0; vec2 b = vec2(0.0); vec4 a;
+            if (k.r > 0.01) { a = patches(0, p / 1.7); if (lean > 0.01) a.x = mix(a.x, stone(0, vP, w, 1.7).x, lean); s += k.r * mix(1.0, a.x, 0.75) * (0.8 + 0.4 * noise(p * 0.35)); b += k.r * a.yz; }
+            if (fG > 0.01) { a = patches(1, p / 2.2); s = mix(s, mix(1.0, a.x, 0.8), fG); b = mix(b, a.yz, fG); }
+            if (fD > 0.01) { a = patches(6, p / 1.6); s = mix(s, mix(1.0, a.x, 0.9), fD); b = mix(b, 1.5 * a.yz, fD); }
+            if (k.r + fG + fD < 0.3) s = mix(1.0, s, min(1.0, (k.r + fG + fD) / 0.3));
+            made = mix(made, made * s, close); push += vec3(b.x, 0.0, -b.y) * close;
           }
-          c = mix(photo, made, max(close, uDetail * max(fF, fR) * (fine ? 1.0 : 1.0 - smoothstep(120.0, 420.0, far))));
-          n = normalize(n + vec3(nn.x, 0.0, -nn.y)); if (!fine) n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.45)); // the photo has its own shading
-          c = lit(c, n, direct); if (wet > 0.01) c = mix(c, water(vP, photo * 0.55, direct), wet);
+          if (uDetail > 0.5) {
+            if (fF > 0.01) { float f = fF * (fine ? 1.0 : close); vec4 a = patches(2, p / 2.4); // under trees: litter and needles where it is dark, moss and herbs where light falls in
+              vec3 litter = uMean[2] * a.x * vec3(0.8, 0.8, 0.62), herbs = vec3(0.05, 0.085, 0.022) * (0.5 + a.x * 0.8); float light = smoothstep(0.1, 0.6, more.a + 0.5 * (noise(p * 0.13) - 0.5) + 0.35 * (noise(p * 0.9) - 0.5));
+              made = mix(made, mix(litter, herbs, light) * (0.75 + 0.5 * noise(p * 0.4)), f); push = mix(push, vec3(a.y, 0.0, -a.z) * close, f); }
+            if (fC > 0.01) { // scree: stones of two sizes
+              vec4 a = patches(5, p / 2.6), b = patches(5, p / 9.0 + 0.4); float s = mix(1.0, a.x, 0.85 * close + 0.1) * mix(1.0, b.x, 0.55); made = mix(made, photo * s, fC); push = mix(push, vec3(a.y, 0.0, -a.z) * 1.5 * close + vec3(b.y, 0.0, -b.z) * 0.8, fC); form = mix(form, 0.75 + 0.35 * hollow, fC); }
+            if (fR > 0.01) { // rock: layers in large, cracks and grain in small; its colour from the photo
+              vec3 bent = vP + vec3(0.0, 2.5 * (noise(p * 0.045) - 0.5) + 6.0 * (noise(p * 0.011 + 7.0) - 0.5), 0.0);
+              float where = smoothstep(0.35, 0.65, noise(vec2(p.x - p.y, vP.y * 1.3) * 0.019)), side = (1.0 - smoothstep(0.55, 0.8, n.y)) * mix(0.35, 1.0, smoothstep(0.3, 0.7, noise(p * 0.007 + 3.0))); vec4 big = mix(stone(3, bent.zyx + 5.0, w.zyx, 34.0).xwzy, mix(stone(4, bent, w, 23.0), stone(4, bent * vec3(1.0, 0.8, 1.0) + 11.0, w, 41.0), where), side), mid = mix(stone(3, vP.zyx + 3.1, w.zyx, 9.0).xwzy, stone(4, bent, w, 7.0), side * 0.6);
+              float s = mix(1.0, big.x, 0.8) * mix(1.0, mid.x, 0.75 - 0.6 * smoothstep(250.0, 1100.0, far)); push = mix(push, big.yzw * 0.8 + mid.yzw * 0.9, fR);
+              if (close > 0.0) { vec4 small = stone(3, vP, w, 2.3); s *= mix(1.0, small.x, 0.75 * close); push += small.yzw * 0.9 * close * fR; }
+              float lichen = smoothstep(0.52, 0.75, noise(p * 0.21 + vP.y * 0.17) * 0.6 + noise(p * 1.7 + vP.y) * 0.4), patchy = 0.82 + 0.36 * noise(vec2(p.x + p.y, vP.y) * 0.06);
+              made = mix(made, photo * clamp(s, 0.25, 2.2) * patchy * mix(vec3(1.0), vec3(0.62, 0.64, 0.56), 0.5 * lichen), fR); form = mix(form, 0.6 + 0.5 * hollow, fR); }
+            if (fS > 0.01) { vec4 a = patches(7, p / 3.0); made = mix(made, max(photo, vec3(0.6, 0.63, 0.68)) * mix(1.0, a.x, 0.5), fS); push = mix(push, vec3(a.y, 0.0, -a.z) * 0.5 * close, fS); form = mix(form, 1.0, fS); }
+          }
+          push -= n * dot(push, n); n = normalize(n + push * mix(0.8, 1.15, fR)); c = made;
+          float seen = mix(1.0, form, uDetail) * mix(0.65, 1.0, open);
+          c = c * (skylight(n) * seen + uBeam * max(0.0, dot(n, uSun)) * smoothstep(-0.05, 0.1, dot(plain, uSun)) * direct * mix(1.0, form, 0.4));
+          if (wet > 0.01) c = mix(c, water(vP, photo * 0.55, direct), wet);
         }
         gl_FragColor = vec4(haze(c, vP), 1.0);${END}}` });
-  const add = (p, levels) => { const m = new THREE.Mesh(p.g, mat); m.frustumCulled = false; m.visible = false; group.add(m); pieces.push({ ...p, m, levels: levels.map(([until, i]) => [until, i]), r: Math.hypot(p.half * Math.SQRT2, (p.high - p.low) / 2) }); };
+  const add = (p, levels) => { const m = new THREE.Mesh(p.g, mat); m.frustumCulled = false; m.visible = false; group.add(m); pieces.push({ ...p, m, levels, r: Math.hypot(p.half * Math.SQRT2, (p.high - p.low) / 2) }); };
+  // Coarser with distance: as soon as nothing would move by more than about a pixel. So a wall of rock keeps its edges
+  // for longer than a meadow.
+  const levelsOf = (h, n, i0, j0, cells, strides) => strides.map((s) => [errorOf(h, n, i0, j0, cells, s) / BLUR, indices(cells, s)]).reverse();
   const k = Math.round(T.size / info.area.step), n = info.nArea, side = Math.round(S / T.size), fine = new Set(T.list.map((t) => `${t.at}`));
-  for (let i = 0; i < side; i++) for (let j = 0; j < side; j++) if (!fine.has(`${[j, i]}`)) add(piece(d.area, n, info.area.step, i * k, j * k, k, -S / 2, S / 2, -1, i && j && i < side - 1 && j < side - 1 ? 4 : 30), [[500, indices(k, 1)], [1500, indices(k, 5)], [1e9, indices(k, 25)]]);
+  for (let i = 0; i < side; i++) for (let j = 0; j < side; j++) if (!fine.has(`${[j, i]}`)) add(piece(d.area, n, info.area.step, i * k, j * k, k, -S / 2, S / 2, -1, i && j && i < side - 1 && j < side - 1 ? 12 : 30), levelsOf(d.area, n, i * k, j * k, k, [1, 5, 25]));
   const cells = Math.round(T.size / T.step), P = 5, c = cells / P;
-  T.list.forEach((t, l) => { const [j, i] = t.at; for (let a = 0; a < P; a++) for (let b = 0; b < P; b++) add(piece(d.tiles[l], cells + 1, T.step, a * c, b * c, c, -S / 2 + j * T.size, S / 2 - i * T.size, l, 1.5), [[70, indices(c, 1)], [170, indices(c, 2)], [450, indices(c, 4)], [1e9, indices(c, 20)]]); });
+  T.list.forEach((t, l) => { const [j, i] = t.at; for (let a = 0; a < P; a++) for (let b = 0; b < P; b++) add(piece(d.tiles[l], cells + 1, T.step, a * c, b * c, c, -S / 2 + j * T.size, S / 2 - i * T.size, l, 4), levelsOf(d.tiles[l], cells + 1, a * c, b * c, c, [1, 2, 4, 20])); });
   return { group, pieces, update(view) {
     const p = view.at; let shown = 0;
     for (const q of pieces) {
       q.m.visible = view.sees(q.x, 0.5 * (q.low + q.high), q.z, q.r, q.high); if (!q.m.visible) continue; shown++;
       const dist = Math.hypot(Math.max(0, Math.abs(p.x - q.x) - q.half), Math.max(0, p.y - q.high, q.low - p.y), Math.max(0, Math.abs(p.z - q.z) - q.half));
-      q.g.setIndex(q.levels.find((l) => dist < l[0])[1]); q.m.renderOrder = 1 + dist / 1e4; // near ones first: they cover others
+      q.g.setIndex(q.levels.find((l) => dist >= l[0])[1]); q.m.renderOrder = 1 + dist / 1e4; // near ones first: they cover others
     }
     return shown;
   } };

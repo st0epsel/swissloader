@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import struct
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -56,7 +58,8 @@ class Store:
                 data = r.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
                 raise ValueError(f"{url} is too large")
-            new = path.with_suffix(".part")
+            # A name of its own, so that builds running side by side can share the folder.
+            new = path.with_name(f"{path.name}.{os.getpid()}_{threading.get_ident()}.part")
             new.write_bytes(data)
             new.replace(path)
         return path.read_bytes()
@@ -123,14 +126,47 @@ def terrain(store: Store, east, north, size, step: float) -> np.ndarray:
     return map_coordinates(z, np.meshgrid(rows, cols, indexing="ij"), order=1).astype(np.float32)
 
 
+# --------------------------------------------------------------------------- surface
+def surface(store: Store, east, north, size) -> np.ndarray | None:
+    """The highest point, trees and houses included, in cells of 0.5 m of a square; rows from south
+    to north. NaN where the data have a gap; None if there are none at all."""
+    from PIL import Image
+
+    step, side = 0.5, 2000
+    n, i0, j0 = round(size / step), round(north / step), round(east / step)
+    out = np.full((n, n), np.nan, np.float32)
+
+    def read(cell):
+        e, m = cell
+        files = assets(store, "swisssurface3d-raster", e * 1000 + 500, m * 1000 + 500)
+        names = [k for k in files if f"_{e}-{m}_0.5_" in k and k.endswith(".tif")]
+        if not names:
+            return
+        im = Image.open(io.BytesIO(store.get(files[names[-1]])))
+        if im.size != (side, side):
+            raise ValueError(f"{names[-1]} has an unexpected size")
+        a = np.asarray(im, np.float32)[::-1]
+        i, j = m * side - i0, e * side - j0
+        to = (slice(max(0, i), min(n, i + side)), slice(max(0, j), min(n, j + side)))
+        part = a[to[0].start - i : to[0].stop - i, to[1].start - j : to[1].stop - j]
+        out[to] = np.where(part > -100, part, np.nan)
+
+    cells = [(e, m) for m in range(int(north // 1000), int((north + size - 1) // 1000) + 1)
+             for e in range(int(east // 1000), int((east + size - 1) // 1000) + 1)]  # fmt: skip
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(read, cells))
+    return None if np.isnan(out).all() else out
+
+
 # ---------------------------------------------------------------------------- houses
 def houses(store: Store, east: float, north: float) -> list[dict]:
     """All buildings of the map sheet at this place: triangles (n, 3, 3) in LV95 and heights
-    above sea, one part ("roof", "wall") and colour per triangle."""
+    above sea, one part ("roof", "wall") and colour per triangle. Empty where swisstopo has no file
+    in this format, as in much of the high mountains."""
     files = assets(store, "swissbuildings3d_3_0", east, north)
     names = [k for k in files if k.endswith(".citygml.zip")]
     if not names:
-        raise ValueError("no houses in CityGML here")
+        return []
     text = unzip(store.get(files[names[-1]])).decode("utf-8")
     colours = {}
     for m in re.finditer(r"<app:X3DMaterial.*?</app:X3DMaterial>", text, re.S):

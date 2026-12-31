@@ -6,7 +6,7 @@ Makes landscapes for AircraftSim from open geodata: 3 × 3 km around a place in 
 
 ```bash
 uv sync
-uv run maploader piece buergenstock     # make it: under a minute, the first time longer
+uv run maploader piece buergenstock     # make it: one to two minutes, the first time longer
 uv run maploader show buergenstock      # http://localhost:8010
 uv run maploader check buergenstock     # are all files there and valid?
 uv run pytest
@@ -14,13 +14,15 @@ uv run pytest
 
 `--at EAST,NORTH` (LV95) chooses another place, `--replace` overwrites an existing landscape. `--host 0.0.0.0` lets a browser on another computer open the page; then everybody in the network can. Results go to `landscapes/`, or to `--out` or `MAPLOADER_OUT`. Downloads (about 0.5 GB for the first landscape) go to `.cache/`. Git ignores both.
 
-**Not yet general:** the direction of the sun and the route are set for the Bürgenstock.
+**Not yet general:** the route is a fixed loop around the middle, made for the Bürgenstock; elsewhere it only avoids what is in the way.
+
+Landscapes made before format 2 don't open any more; make them again with `--replace`.
 
 ## Folders
 
 | | |
 |---|---|
-| `src/maploader/` | `swisstopo.py`, `cover.py`, `looks.py`: downloads. `build.py`, `buildings.py`, `horizon.py`, `skies.py`: make the landscape. `format.py`: writes and checks it |
+| `src/maploader/` | `swisstopo.py`, `cover.py`, `looks.py`: downloads. `build.py`, `buildings.py`, `horizon.py`, `skies.py`: make the landscape. `filters.py`: finds out from height and photo what the ground is and what grows there. `format.py`: writes and checks it |
 | `viewer/landscape/` | draws a landscape; only needs three.js. AircraftSim will use a copy |
 | `viewer/` | the preview |
 | `docs/` | [format](docs/format.md), [tricks for speed and looks](docs/tricks.md), [plan](docs/plan.md) |
@@ -29,10 +31,10 @@ uv run pytest
 
 | Part | Real | Invented |
 |---|---|---|
-| Ground | shape (0.5 m grid along the course, 2 m elsewhere), colour (photo) | colours under trees and houses, fine texture, grass |
-| Kind of ground | woods, lakes, lanes and trails of the base map; rock of the national map | boulders, ferns, bushes |
-| Trees | place, height; share of conifers in woods | shape, kind of a single tree, extra trees in gaps of the woods |
-| Houses | walls and roofs | materials, windows, doors, shutters, roof thickness, chimneys |
+| Ground | shape (0.5 m grid along the course, 2 m elsewhere), colour (photo, with sun and shadow taken out) | colours under trees and houses and on steep rock, where the photo is stretched: from the rock around; fine texture, grass; bumps of rock smaller than about 1 m |
+| Kind of ground | woods, lakes, lanes and trails of the base map; rock of the national map; rock, scree, soil and snow from slope and photo | boulders, ferns; bushes where the surface model shows no low growth |
+| Trees | place, height, density; colour (photo); share of conifers in woods | shape; which tree is a conifer is estimated from its colour and shape |
+| Houses | walls and roofs, colour of the roofs (photo); where there is no model, outline (map) and height (surface model) | materials, windows, doors, shutters, roof thickness, chimneys |
 | Distance | shape (40 m grid), colour, lakes | — |
 | Sky | photographs, but not of this place | — |
 
@@ -40,6 +42,6 @@ The same seed always gives the same landscape.
 
 ## Sources
 
-- **Terrain, photo, houses, trees, base map:** © Bundesamt für Landestopografie swisstopo. Free to use, the source has to be named; the page shows it.
+- **Terrain, surface model, photo, houses, trees, base map:** © Bundesamt für Landestopografie swisstopo. Free to use, the source has to be named; the page shows it.
 - **Share of conifers:** National Forest Inventory (WSL, BAFU), through geo.admin.ch.
 - **Skies, textures and plants:** [Poly Haven](https://polyhaven.com), CC0.

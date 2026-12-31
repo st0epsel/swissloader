@@ -43,18 +43,18 @@ function model(buf, { vertices: v, indices: n }) {
 }
 
 export function buildPlants(info, d, tex) {
-  const group = new THREE.Group(), shade = new THREE.Group(), lists = [], until = { rock: 150, fern: 45, shrub: 90 };
+  const group = new THREE.Group(), shade = new THREE.Group(), lists = [], until = { rock: 110, fern: 45, shrub: 90 };
   const lawns = [lawn(info, tex, { tile: 15, tufts: 28000, blades: 7, width: 0.032, tall: 0.19 }), lawn(info, tex, { tile: 58, tufts: 40000, blades: 4, width: 0.12, tall: 0.24, simple: true })]; group.add(...lawns);
   for (const name of Object.keys(info.models)) {
     const rows = d[name], n = rows.length / 6, stone = info.models[name].solid, map = tex[`m_${name}`], geo = model(d[`m_${name}`], info.models[name]);
-    const c = new Copies([[geo, stone ? solid(map, null, "#cfd2cc") : leafy(map, name === "fern" ? "#a5b890" : "#aebf98", 0.5)]], n), s = new Copies([[geo, dark(stone ? null : map)]], n);
+    const c = new Copies([[geo, stone ? solid(map, null, "#ffffff", 1, { photo: tex.area, size: info.size }) : leafy(map, name === "fern" ? "#a5b890" : "#aebf98", 0.5)]], n), s = new Copies([[geo, dark(stone ? null : map)]], n);
     for (const m of c.meshes) m.renderOrder = 1.6; group.add(c.group); shade.add(s.group); lists.push({ rows, n, c, s, until: until[name] || 100 });
   }
   return { group, shade, update(view, forward) {
     const p = view.at; for (const l of lawns) { const { middle, tile } = l.userData; middle.value.set(p.x + forward.x * 0.3 * tile, -p.z - forward.z * 0.3 * tile); }
-    for (const { rows, n, c, until: u } of lists) {
+    for (const { rows, n, c, until } of lists) {
       c.count = 0;
-      for (let i = 0; i < n; i++) { const o = 6 * i, x = rows[o], y = rows[o + 2], z = -rows[o + 1], k = rows[o + 3], far = Math.hypot(x - p.x, y - p.y, z - p.z); if (far < u && view.sees(x, y + 0.4 * k, z, 0.9 * k, 1e9)) c.add(x, y, z, k, rows[o + 4], 1, rows[o + 5], Math.min(1, (u - far) / (0.2 * u))); }
+      for (let i = 0; i < n; i++) { const o = 6 * i, x = rows[o], y = rows[o + 2], z = -rows[o + 1], k = rows[o + 3], far = Math.hypot(x - p.x, y - p.y, z - p.z), u = until * Math.min(1, Math.max(0.3, k / 1.8)); if (far < u && view.sees(x, y + 0.4 * k, z, 0.9 * k, 1e9)) c.add(x, y, z, k, rows[o + 4], 1, rows[o + 5], Math.min(1, (u - far) / (0.2 * u))); }
       c.done();
     }
   }, cast(x, z, half) { for (const { rows, n, s } of lists) { s.count = 0; for (let i = 0; i < n; i++) { const o = 6 * i; if (Math.max(Math.abs(rows[o] - x), Math.abs(-rows[o + 1] - z)) < half) s.add(rows[o], rows[o + 2], -rows[o + 1], rows[o + 3], rows[o + 4], 1, rows[o + 5], 1); } s.done(); } } };

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -50,6 +51,14 @@ def read_hdr(b: bytes, share=1.0) -> np.ndarray:
     return out[:, :3].transpose(0, 2, 1) * power
 
 
+def _write(path: Path, save):
+    """Under its name only when complete, as another build may look for it at the same time."""
+    part = path.with_name(f"{path.name}.{os.getpid()}.part")
+    with part.open("wb") as f:
+        save(f)
+    part.replace(path)
+
+
 def _prepare(store: swisstopo.Store, source: str) -> tuple[Path, Path]:
     """The picture (upper half) and a small linear version, once for all places."""
     picture, small = store.folder / f"sky_{source}.jpg", store.folder / f"sky_{source}.npy"
@@ -58,12 +67,13 @@ def _prepare(store: swisstopo.Store, source: str) -> tuple[Path, Path]:
         half = read_hdr(looks._fetch(store, files["8k"]["hdr"]), 0.5)
         h, w, _ = half.shape
         a = half.reshape(h // 16, 16, w // 16, 16, 3).mean((1, 3))
-        np.save(small, a)
+        _write(small, lambda f: np.save(f, a))
         # Brightness is set for each sky in `make`; here only relative to its mean light.
         rng = np.random.default_rng(0)
         k = _light(a) / 4.3
         a = np.clip(half / (k * WHITE), 0, 1) ** (1 / 2.2) * 255 + rng.random((h, w, 1))
-        Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).save(picture, quality=93)
+        im = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
+        _write(picture, lambda f: im.save(f, "JPEG", quality=93))
     return picture, small
 
 
@@ -94,6 +104,13 @@ def make(store: swisstopo.Store, out: Path, sun, most=8.0) -> list[dict]:
     toward = np.arctan2(sun[0], sun[1])
     with ProcessPoolExecutor(3) as pool:
         ready = list(pool.map(_prepare, [store] * len(SKIES), [s[1] for s in SKIES.values()]))
+    # Where no sky fits, the nearest one is better than none.
+    heights = []
+    for _, small in ready:
+        a = np.load(small)
+        i, _ = np.unravel_index((a @ LUM).argmax(), a.shape[:2])
+        heights.append(np.degrees(_angles(a.shape)[0][i]))
+    nearest = min(abs(h - high) for h in heights)
     found = []
     for (name, (title, _, level, shadow)), (picture, small) in zip(
         SKIES.items(), ready, strict=True
@@ -102,7 +119,8 @@ def make(store: swisstopo.Store, out: Path, sun, most=8.0) -> list[dict]:
         a *= level / _light(a)
         up, along, area = _angles(a.shape)
         i, j = np.unravel_index((a @ LUM).argmax(), a.shape[:2])
-        if abs(np.degrees(up[i]) - high) > most:
+        off = abs(np.degrees(up[i]) - high)
+        if off > max(most, nearest):
             continue
         turn = toward - along[j]
         t = along + turn
