@@ -103,6 +103,28 @@ function fir(seed, simple = false) {
   return [wood.geometry(), boughs.geometry()];
 }
 
+// A conifer in the open, near the end of the trees or on a ridge: a crooked stem, boughs of all lengths with gaps between
+// them, longer to the lee (+x), and a blunt or forked top in place of a tip.
+function beaten(seed, simple = false) {
+  const r = random(seed), wood = new Shape(), boughs = new Shape(); boughs.simple = simple; const round = simple ? 5 : 9, V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const w = [0.03 + 0.025 * r(), 0.025 + 0.025 * r()], a = [6.3 * r(), 6.3 * r()], lean = 0.07 + 0.08 * r(), fork = 0.62 + 0.12 * r(), side = r() < 0.5 ? 1 : -1;
+  const stem = (y) => V(lean * y ** 1.4 + w[0] * (Math.sin(6 * y + a[0]) - Math.sin(a[0])) * Math.min(1, 3 * y), y - 0.01, w[1] * (Math.sin(5 * y + a[1]) - Math.sin(a[1])) * Math.min(1, 3 * y));
+  const arm = (y) => stem(fork).add(V(0.09 * (y - fork) / 0.3, y - fork, side * 0.17 * Math.sqrt(Math.max(0, y - fork) / 0.3)));
+  const ys = [0, 0.03, 0.09, 0.16, 0.24, 0.33, 0.43, 0.54, 0.66, 0.78, 0.9, 0.98]; wood.limb(ys.map(stem), ys.map((y) => (0.021 + (y < 0.02 ? 0.012 : 0)) * (1 - y) ** 0.8 + 0.0015), round, 16);
+  wood.limb([fork, fork + 0.06, fork + 0.14, fork + 0.24].map(arm), [0.009, 0.007, 0.005, 0.0015], simple ? 3 : 5, 16);
+  const rows = 34, turn = (k) => 2.4 * k;
+  for (let i = 0; i < rows; i++) {
+    const t = i / (rows - 1), y = 0.17 + 0.79 * t, gap = r() < 0.14, len = (0.17 * (1 - t) ** 0.5 + 0.035) * (0.5 + 0.8 * r()), count = Math.round(8 - 2 * t);
+    for (let k = 0; k < count; k++) {
+      const q = turn(k + 3 * i) + 0.9 * r(), c = Math.cos(q), s = Math.sin(q), rise = 0.1 + 0.4 * t + 0.5 * (r() - 0.5), drop = r(), size = r(), up = V(c, rise, s).normalize(), l = len * (1 + 0.45 * c) * (0.6 + 0.8 * size); // shorter to windward
+      const second = y > fork + 0.03 && y < fork + 0.25 && k % 2, foot = second ? arm(y) : stem(y), n = V(c * 0.6, 0.8, s * 0.6).normalize();
+      if (gap || drop < 0.18 || (simple && (i + k) % 2)) continue;
+      for (const roll of [0.5, -0.5]) boughs.card(foot, up, V(-s, 0, c).multiplyScalar(Math.cos(roll)).add(V(0, Math.sin(roll), 0)), l * 0.95 * (simple ? 1.5 : 1), l, (k + i) & 1, n, 0.12 * l, 0.6);
+    }
+  }
+  return [wood.geometry(), boughs.geometry()];
+}
+
 // In a closed stand little light reaches the lower part of a crown; a tree with room (wide) is lit all over.
 const DEEP = "float deep(float high, float wide) { return mix(1.0, 0.42 + 0.58 * smoothstep(0.3, 0.92, high), 1.0 - smoothstep(0.85, 1.25, wide)); }";
 // Brightness and warmth of one tree against its neighbours, as one number.
@@ -166,8 +188,8 @@ function portraits(kinds, tex, renderer) {
 export function buildTrees(info, d, tex, renderer) {
   const W = 11, inner = d.trees.length / W, beyond = d.beyond || new Float32Array(0), count = inner + beyond.length / W, rows = new Float32Array(W * count), stems = new Map(); rows.set(d.trees); rows.set(beyond, W * inner); // first those of the area, then those outside it
   for (let i = 0, s = d.stems || []; i < s.length; i += 4) stems.set(s[i], [s[i + 1], -s[i + 2], s[i + 3]]);
-  const group = new THREE.Group(), kinds = info.tree_kinds.map(({ shape, seed, tall, tint }) => {
-    const grown = (simple) => shape === "fir" ? fir(seed, simple) : broadleaf(seed, tall, simple); const full = grown(false), low = grown(true); shaded(low[1], full[1]); shaded(full[1]); return { full, low, map: shape === "fir" ? tex.fir : tex.leaves, tint, fir: shape === "fir" };
+  const group = new THREE.Group(), kinds = info.tree_kinds.map(({ shape, seed, tall, tint, worn }) => {
+    const grown = (simple) => worn ? beaten(seed, simple) : shape === "fir" ? fir(seed, simple) : broadleaf(seed, tall, simple); const full = grown(false), low = grown(true); shaded(low[1], full[1]); shaded(full[1]); return { full, low, map: shape === "fir" ? tex.fir : tex.leaves, tint, fir: shape === "fir" };
   });
   for (const k of kinds) for (const g of [...k.full, ...k.low]) { g.setAttribute("sway1", g.attributes.sway); }
   // Sorted into cells, so that most of them are decided on together.

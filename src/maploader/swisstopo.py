@@ -259,8 +259,21 @@ def trees(store: Store, east, north, size) -> np.ndarray:
     """Single trees in a square: east, north, height over the ellipsoid, scale, kind."""
     (w, s), (e, n) = rough_lonlat(east, north), rough_lonlat(east + size, north + size)
     tiles = _tree_tiles(store, w - 1e-3, s - 1e-3, e + 1e-3, n + 1e-3)
+
+    def tile(at):
+        try:
+            return store.get(at[0])
+        except urllib.error.HTTPError as e:
+            # The index also lists tiles that don't exist, near the border; the server says 403
+            # to every address it doesn't know.
+            if e.code not in (403, 404):
+                raise
+            return b""
+
     with ThreadPoolExecutor(6) as pool:
-        data = list(pool.map(lambda t: store.get(t[0]), tiles))
+        data = list(pool.map(tile, tiles))
+    if tiles and not any(data):
+        raise ValueError(f"none of the {len(tiles)} tiles with trees can be read")
     rows = []
     for raw, (_, m) in zip(data, tiles, strict=True):
         for model, _, pos, scale, _ in _instances(raw):

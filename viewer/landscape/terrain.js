@@ -55,29 +55,45 @@ export function buildTerrain(info, d, tex) {
       vec4 patches(int k, vec2 p) { // structure, and its slopes
         float m = smoothstep(0.35, 0.65, noise(p * 0.45)); vec2 q = mat2(0.8, 0.6, -0.6, 0.8) * p * 0.83 + 0.37; vec3 a = bump(k, p), b = bump(k, q); b.xy = mat2(0.8, -0.6, 0.6, 0.8) * b.xy;
         return vec4(mix(lum(k, p), lum(k, q), m), mix(a, b, m).xy, 1.0); }
+      // A texture in irregular pieces, each from another place of it and tilted a little: the layers of a rock photo would
+      // otherwise join to stripes across a whole wall, one for each repetition. Two sets of pieces take turns; each changes
+      // its place only where the other one covers it. x: structure, yz: its slopes.
+      vec3 one(int k, vec2 p, float h) { float t = 0.7 * (hash(vec2(h, 3.0)) - 0.5); mat2 m = mat2(cos(t), sin(t), -sin(t), cos(t)); vec2 q = m * p + vec2(hash(vec2(h, 5.0)), hash(vec2(h, 9.0))); return vec3(lum(k, q), bump(k, q).xy * m); }
+      vec3 loose(int k, vec2 p) { float l = noise(p * 0.9 + 17.0) * 7.0, i = floor(l), f = smoothstep(0.35, 0.65, l - i), odd = mod(i, 2.0); f = mix(f, 1.0 - f, odd); // f: share of the odd ones
+        if (f < 0.01) return one(k, p, i + odd); if (f > 0.99) return one(k, p, i + 1.0 - odd); return mix(one(k, p, i + odd), one(k, p, i + 1.0 - odd), f); }
       // Rock from three sides, at the sizes given by s [m]: structure and the push of the surface.
       vec4 stone(int k, vec3 p, vec3 w, float s) { vec3 v = p / s;
         vec4 r = vec4(0.0); if (w.x > 0.02) { vec3 b = bump(k, v.zy); r += vec4(lum(k, v.zy), 0.0, b.y, b.x) * w.x; } if (w.z > 0.02) { vec3 b = bump(k, v.xy); r += vec4(lum(k, v.xy), b.x, b.y, 0.0) * w.z; } if (w.y > 0.02) { vec3 b = bump(k, v.xz); r += vec4(lum(k, v.xz), b.x, 0.0, b.y) * w.y; } return r; }
-      // Beds of rock, cut into blocks by joints that are shifted from bed to bed. x: tone of the block, y: the dark gap between
-      // them, zw: how its surface leans, up at its upper edge and down at its lower one, and to the sides. Too small ones fade.
-      vec4 masonry(float h, float u, float high, float wide, float foot, float sharp) { float show = smoothstep(2.0, 6.0, high / foot); if (show <= 0.0) return vec4(0.0);
-        float y = h / high, i = floor(y); y = fract(y); float r = hash(vec2(i, 3.7)), x = u / (wide * (0.6 + 0.9 * r)) + 17.0 * r, j = floor(x); x = fract(x); float gy = clamp(1.2 * foot / high, 0.03, 0.2), gx = clamp(1.2 * foot / wide, 0.02, 0.2);
-        float gap = max(1.0 - smoothstep(0.0, gy, y), 0.6 * sharp * step(0.35, hash(vec2(j, i))) * (1.0 - smoothstep(0.0, gx, min(x, 1.0 - x))));
-        return show * vec4(0.6 * sharp * (hash(vec2(j, i + 0.5)) - 0.5) + 1.0 * (r - 0.5), gap, 2.0 * y * y * y - 0.7 * (1.0 - y) * (1.0 - y), 6.4 * sharp * (x - 0.5) * (x - 0.5) * (x - 0.5)); }
+      vec4 stones(int k, vec3 p, vec3 w, float s) { vec3 v = p / s; w = max(w - 0.08, 0.0); w /= w.x + w.y + w.z; // the same in irregular pieces
+        vec4 r = vec4(0.0); if (w.x > 0.0) { vec3 b = loose(k, v.zy); r += vec4(b.x, 0.0, b.z, b.y) * w.x; } if (w.z > 0.0) { vec3 b = loose(k, v.xy); r += vec4(b.x, b.y, b.z, 0.0) * w.z; } if (w.y > 0.0) { vec3 b = loose(k, v.xz); r += vec4(b.x, b.y, 0.0, b.z) * w.y; } return r; }
+      // Crags of a steep wall from noise: nothing repeats and nothing lies in rows. q: along the wall and up [m]. Each size has its
+      // own direction: ribs and gullies that run down, ledges that run along, blocks. x: tone, y: cracks between them, zw: slopes
+      // along and up. Those that get too small for a pixel fade.
+      void crag(inout vec4 c, vec2 q, vec2 size, float turn, float deep, float foot) { float show = smoothstep(2.5, 7.0, min(size.x, size.y) / foot); if (show <= 0.0) return;
+        float co = cos(turn), si = sin(turn); mat2 m = mat2(co, si, -si, co); vec3 w = waves(m * q / size); float a = abs(w.x), way = w.x < 0.0 ? -1.0 : 1.0; vec2 g = (way * w.yz * min(vec2(1.0), size.yx / size)) * m;
+        float broken = smoothstep(0.4, 0.65, noise(q / (1.7 * size.x + size.y) + turn * 9.0)); // no crack runs on for ever
+        c += show * vec4(1.4 * (a - 0.17), 0.0, deep * g * smoothstep(0.0, 0.08, a)); c.y = max(c.y, show * broken * (1.0 - smoothstep(0.0, 0.035 + 0.6 * foot / min(size.x, size.y), a))); }
+      vec4 crags(vec2 q, float foot) { q += 5.0 * vec2(noise(q * 0.05) - 0.5, noise(q * 0.05 + 7.3) - 0.5) + 1.3 * vec2(noise(q * 0.23 + 3.1) - 0.5, noise(q * 0.23 + 11.7) - 0.5); vec4 c = vec4(0.0);
+        crag(c, q, vec2(11.0, 27.0), 0.13, 0.5, foot); crag(c, q + 31.0, vec2(15.0, 6.5), -0.16, 0.45, foot); crag(c, q + 57.0, vec2(4.1, 3.1), 0.5, 0.4, foot); crag(c, q + 83.0, vec2(1.7, 1.1), -0.35, 0.35, foot); return c; }
       void main() {
         vec2 e = vec2(vP.x, -vP.z) / ${S.toFixed(1)} + 0.5, at = (e * ${(info.nArea - 1).toFixed(1)} + 0.5) / ${info.nArea.toFixed(1)}; vec4 k, more, shape; vec3 photo, around; bool fine = vL > -0.5;
         if (fine) { vec2 q = e * ${(S / T.size).toFixed(1)}, t = clamp(q - uAt[int(vL + 0.5)], 0.0, 1.0), dx = dFdx(q), dy = dFdy(q); vec3 u = vec3((t * ${(info.nKinds - 1).toFixed(1)} + 0.5) / ${info.nKinds.toFixed(1)}, vL);
           k = textureGrad(uKindsT, u, dx, dy); more = textureGrad(uCoverT, u, dx, dy); shape = textureGrad(uShapeT, vec3((t * ${(T.size / T.step).toFixed(1)} + 0.5) / ${(T.size / T.step + 1).toFixed(1)}, vL), dx, dy); photo = textureGrad(uPhotoT, vec3(t.x, 1.0 - t.y, vL), dx, dy).rgb; }
         else { k = texture2D(uKindsA, at); more = texture2D(uCoverA, at); shape = texture2D(uShapeA, at); photo = texture2D(uPhotoA, e, 2.2 * uDetail * (1.0 - smoothstep(40.0, 160.0, distance(cameraPosition, vP)))).rgb; } // close up its pixels would only be a blur: the textures below take over
         around = textureLod(uPhotoA, e, 5.0).rgb; // its mean over about 25 m
-        vec3 n = normalize(shape.xyz * 2.0 - 1.0), plain = n; float far = distance(cameraPosition, vP), wet = texture2D(uWaterA, at).r * smoothstep(0.9, 0.97, n.y), direct = sunlit(vP, n) * cloud(vP); vec3 c;
+        vec3 n = normalize(shape.xyz * 2.0 - 1.0); float upright = 1.0 - smoothstep(0.3, 0.5, n.y);
+        if (upright > 0.0) { vec4 wide = textureLod(uShapeA, at, 2.0); shape = mix(shape, wide, 0.85 * upright); n = normalize(shape.xyz * 2.0 - 1.0); } // a wall is only a few points wide: their steps would be bars
+        if (upright > 0.0) { // it is also only a few pixels of the photo wide, which would run down it as stripes: its colour in large, from places that wander with the height
+          vec2 q = mix(vec2(vP.x, vP.y), vec2(vP.z + 400.0, vP.y), smoothstep(0.35, 0.65, abs(n.x) / max(abs(n.x) + abs(n.z), 0.01))), wander = vec2(noise(q * 0.09) + 0.5 * noise(q * 0.31), noise(q * 0.09 + 5.0) + 0.5 * noise(q * 0.31 + 9.0)) - 0.75;
+          photo = mix(photo, mix(textureLod(uPhotoA, e + wander * 11.0 / ${S.toFixed(1)}, 2.5).rgb, textureLod(uPhotoA, e, 4.0).rgb, 0.4), 0.92 * upright); }
+        vec3 plain = n; float far = distance(cameraPosition, vP), wet = texture2D(uWaterA, at).r * smoothstep(0.9, 0.97, n.y), direct = sunlit(vP + 1.6 * upright * n, n) * cloud(vP); vec3 c;
         if (wet > 0.99) c = water(vP, photo * 0.55, direct);
         else {
           float close = uDetail * (1.0 - smoothstep(60.0, 220.0, far)); vec2 p = vP.xz; float hollow = smoothstep(0.15, 0.55, shape.a);
-          float edge = (noise(p * 2.3) + noise(p * 7.0) - 1.0) * 0.5 * close; // the border between two kinds is ragged
+          vec2 rag = n.y > 0.6 ? p : vec2(abs(n.x) > abs(n.z) ? vP.z : vP.x, vP.y); float edge = (noise(rag * 2.3) + noise(rag * 7.0) - 1.0) * 0.5 * close; // the border between two kinds is ragged
           #define SHARE(x) smoothstep(0.3, 0.7, (x) + edge * step(0.02, x))
-          float fF = SHARE(k.b), fR = SHARE(k.a), fG = SHARE(k.g), fC = SHARE(more.r), fD = SHARE(more.g), fS = SHARE(more.b); vec3 push = vec3(0.0); float form = 1.0;
-          vec3 made = photo; float open = mix(1.0, more.a, 0.85); // what the crowns above leave of the sky
+          float fF = SHARE(k.b) * (1.0 - upright), fR = max(SHARE(k.a), upright), fG = SHARE(k.g), fC = SHARE(more.r), fD = SHARE(more.g), fS = SHARE(more.b); vec3 push = vec3(0.0); float form = 1.0;
+          vec3 made = photo; k.r *= 1.0 - upright; float open = mix(1.0, more.a, 0.85); // what the crowns above leave of the sky
           vec3 w = pow(abs(n), vec3(5.0)); w /= w.x + w.y + w.z; float lean = 1.0 - smoothstep(0.6, 0.82, n.y); // on slopes, structures seen from the side
           float turf = uDetail * k.r * (1.0 - fF) * (1.0 - fR) * (1.0 - fC);
           if (turf > 0.01) { // what the photo has of paths, damp hollows and mown strips, but stronger; and bumps, which the terrain is too smooth for
@@ -100,23 +116,21 @@ export function buildTerrain(info, d, tex) {
               made = mix(made, mix(litter, herbs, light) * (0.75 + 0.5 * noise(p * 0.4)), f); push = mix(push, vec3(a.y, 0.0, -a.z) * close, f); }
             if (fC > 0.01) { // scree: stones of two sizes
               vec4 a = patches(5, p / 2.6), b = patches(5, p / 9.0 + 0.4); float s = mix(1.0, a.x, 0.85 * close + 0.1) * mix(1.0, b.x, 0.55); made = mix(made, photo * s, fC); push = mix(push, vec3(a.y, 0.0, -a.z) * 1.5 * close + vec3(b.y, 0.0, -b.z) * 0.8, fC); form = mix(form, 0.75 + 0.35 * hollow, fC); }
-            if (fR > 0.01) { // rock: beds and joints that catch light and shade, three sizes of surface, its hue from the photo
+            if (fR > 0.01) { // rock: crags that catch light and shade, three sizes of surface, its hue from the photo
               vec3 bent = vP + vec3(0.0, 2.5 * (noise(p * 0.045) - 0.5) + 6.0 * (noise(p * 0.011 + 7.0) - 0.5), 0.0); float steep = 1.0 - smoothstep(0.5, 0.8, n.y), foot = pixel(p) + abs(dFdx(vP.y)) + abs(dFdy(vP.y));
-              float side = (1.0 - smoothstep(0.55, 0.8, n.y)) * mix(0.35, 1.0, smoothstep(0.3, 0.7, noise(p * 0.007 + 3.0))); vec4 big = mix(stone(3, bent.zyx + 5.0, w.zyx, 34.0).xwzy, stone(4, bent, w, 29.0), side), mid = mix(stone(3, vP.zyx + 3.1, w.zyx, 9.0).xwzy, stone(4, bent, w, 7.0), side * 0.6);
+              float turned = smoothstep(0.35, 0.65, abs(plain.x) / max(abs(plain.x) + abs(plain.z), 0.01)); vec2 ux = vec2(vP.x, vP.y), uz = vec2(vP.z + 400.0, vP.y); // the wall seen from its two sides, mixed without a seam
+              float side = (1.0 - smoothstep(0.55, 0.8, n.y)) * mix(0.35, 1.0, smoothstep(0.3, 0.7, noise(p * 0.007 + 3.0))), patch_ = smoothstep(0.38, 0.62, noise(vec2(vP.x + vP.z, vP.y) * 0.07)); vec4 big = mix(stone(3, bent.zyx + 5.0, w.zyx, 34.0).xwzy, stone(4, bent, w, 29.0), side), mid = side > 0.3 ? patch_ < 0.01 ? stones(4, bent, w, 7.0) : patch_ > 0.99 ? stone(3, bent.zyx * 0.9 + 3.1, w.zyx, 11.3).xwzy : mix(stones(4, bent, w, 7.0), stone(3, bent.zyx * 0.9 + 3.1, w.zyx, 11.3).xwzy, patch_) : stone(3, vP.zyx + 3.1, w.zyx, 9.0).xwzy;
               float s = mix(1.0, big.x, 0.85) * mix(1.0, mid.x, 0.8 - 0.55 * smoothstep(250.0, 1100.0, far)); push = mix(push, big.yzw * 0.9 + mid.yzw * 1.0, fR);
-              float turned = smoothstep(0.35, 0.65, abs(plain.x) / max(abs(plain.x) + abs(plain.z), 0.01)), sharp = smoothstep(0.0, 0.5, abs(turned - 0.5) * 2.0); vec2 along = turned > 0.5 ? vec2(vP.z, 0.0) : vec2(vP.x, 1.0);
-              float dip = vP.y + 0.05 * vP.x - 0.035 * vP.z + 3.5 * (noise(p * 0.013) - 0.5) + 0.8 * (noise(p * 0.11 + vP.y * 0.05) - 0.5) + 0.3 * (mid.x - 1.0); dip += 7.0 * (noise(vec2(dip * 0.07, 1.5)) - 0.5) + 1.6 * (noise(vec2(dip * 0.31, 8.5)) - 0.5); // beds of all heights
-              vec4 thick = masonry(dip, along.x, 9.0, 13.0, foot, sharp), thin = masonry(dip + 4.0, along.x, 2.3, 4.5, foot, sharp); float strong = steep * mix(0.35, 1.0, smoothstep(0.35, 0.65, noise(p * 0.017 + vP.y * 0.013 + 5.0))), fine2 = strong * smoothstep(0.3, 0.6, noise(p * 0.03 + vP.y * 0.045 + 9.0));
-              s *= (1.0 + strong * (0.32 * thick.x)) * (1.0 + fine2 * 0.3 * thin.x) * (1.0 - 0.55 * strong * thick.y) * (1.0 - 0.5 * fine2 * thin.y);
-              push.y += fR * (strong * 0.55 * thick.z + fine2 * 0.4 * thin.z); vec2 aside = along.y > 0.5 ? vec2(1.0, 0.0) : vec2(0.0, 1.0); push.xz += aside * fR * (strong * 0.35 * thick.w + fine2 * 0.3 * thin.w);
+              if (steep > 0.01) { vec4 cx = turned < 0.99 ? crags(ux, foot) : vec4(0.0), cz = turned > 0.01 ? crags(uz, foot) : vec4(0.0), c4 = mix(cx, cz, turned); s *= (1.0 + 0.5 * steep * c4.x) * (1.0 - 0.36 * steep * c4.y);
+                push -= fR * steep * vec3(cx.z * (1.0 - turned), c4.w, cz.z * turned); }
               if (close > 0.0) { vec4 small = stone(3, vP, w, 2.3); s *= mix(1.0, small.x, 0.8 * close); push += small.yzw * 1.0 * close * fR; }
               // Water leaves dark streaks below the edges, iron an ochre tint; both only on steep walls.
               #define DOWN(a, b, c) mix(noise(vec2(vP.x * a, vP.y * b) + c), noise(vec2(vP.z * a, vP.y * b) + c), turned)
-              float run = DOWN(0.35, 0.018, 0.0) * 0.65 + DOWN(1.1, 0.035, 3.0) * 0.35, wetness = steep * smoothstep(0.52, 0.72, run) * smoothstep(0.35, 0.65, noise(p * 0.02 + 2.0)), iron = steep * smoothstep(0.58, 0.78, noise(p * 0.028 + vP.y * 0.03 + 11.0) * 0.7 + run * 0.3);
+              float run = DOWN(0.16, 0.022, 0.0) * 0.65 + DOWN(0.5, 0.05, 3.0) * 0.35, wetness = steep * smoothstep(0.52, 0.72, run) * smoothstep(0.35, 0.65, noise(p * 0.02 + 2.0)), iron = steep * smoothstep(0.58, 0.78, noise(p * 0.028 + vP.y * 0.03 + 11.0) * 0.7 + run * 0.3);
               float lichen = smoothstep(0.5, 0.75, noise(p * 0.21 + vP.y * 0.17) * 0.6 + noise(p * 1.7 + vP.y) * 0.4), patchy = 0.8 + 0.4 * noise(vec2(p.x + p.y, vP.y) * 0.06);
-              vec3 face = photo * mix(1.0, 0.86, steep) * clamp(s, 0.2, 2.2) * patchy * mix(vec3(1.0), vec3(0.6, 0.62, 0.55), 0.5 * lichen) * mix(vec3(1.0), vec3(0.5, 0.51, 0.53), 0.75 * wetness) * mix(vec3(1.0), vec3(1.14, 0.96, 0.72), 0.45 * iron);
+              vec3 face = photo * mix(1.0, 0.86, steep) * clamp(s, 0.2, 2.2) * patchy * mix(vec3(1.0), vec3(0.6, 0.62, 0.55), 0.5 * lichen) * mix(vec3(1.0), vec3(0.56, 0.57, 0.58), 0.6 * wetness) * mix(vec3(1.0), vec3(1.14, 0.96, 0.72), 0.45 * iron);
               // Where the photo is green, plants grow on what lies flat enough: ledges and cracks.
-              float leafy = smoothstep(0.03, 0.16, (photo.g - max(photo.r, photo.b)) / max(photo.g, 0.01)) * smoothstep(0.3, 0.62, n.y + 0.5 * push.y / max(fR, 0.1) + 0.3 * (noise(p * 0.8 + vP.y * 0.9) - 0.5));
+              float leafy = smoothstep(0.03, 0.16, (photo.g - max(photo.r, photo.b)) / max(photo.g, 0.01)) * smoothstep(0.3, 0.62, n.y + 0.35 * push.y / max(fR, 0.1) + 0.3 * (noise(p * 0.8 + vP.y * 0.9) - 0.5));
               if (leafy > 0.01) face = mix(face, photo * vec3(0.72, 0.9, 0.5) * (0.6 + 0.4 * patches(0, p / 2.0 + vP.y * 0.3).x), leafy);
               made = mix(made, face, fR); form = mix(form, 0.6 + 0.5 * hollow, fR); }
             if (fS > 0.01) { vec4 a = patches(7, p / 3.0); made = mix(made, max(photo, vec3(0.6, 0.63, 0.68)) * mix(1.0, a.x, 0.5), fS); push = mix(push, vec3(a.y, 0.0, -a.z) * 0.5 * close, fS); form = mix(form, 1.0, fS); }

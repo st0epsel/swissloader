@@ -201,3 +201,53 @@ def test_steep_rock_keeps_its_own_hue():
     assert warm(out)[150, 90] > 1.4 > 1.15 > warm(out)[150, 30] > 1
     assert out[150, 30].mean() < 165  # darker than the rock at its foot
     assert abs(out[10, 30].mean() / out[150, 30].mean() - 1) < 0.35  # 5 times in the photo
+
+
+def test_woods_are_smoothed_and_walls_are_not():
+    rng = np.random.default_rng(1)
+    y, x = np.mgrid[0:120, 0:120] * STEP
+    z = 0.2 * y + rng.normal(0, 0.3, x.shape) + 60.0 * (x > 180)
+    wood = (x > 80).astype(float)
+    out = f.smooth_woods(z, STEP, wood)
+    assert np.allclose(out[:, x[0] < 78], z[:, x[0] < 78], atol=0.01)  # in the open
+    wall = np.abs(x[0] - 181) < 3
+    assert np.allclose(out[:, wall], z[:, wall], atol=0.3)  # trees or not
+    inner = (slice(10, 110), slice(50, 75))
+    left = lambda a: np.std(a[inner] - 0.2 * y[inner])
+    assert left(out) < 0.4 * left(z)
+
+
+def test_forest_floor_only_among_trees():
+    y, x = np.mgrid[0:200, 0:200] * 1.0
+    alone = f.among_trees((np.hypot(x - 100, y - 100) < 10).astype(float), 1.0)
+    wood = f.among_trees((x > 100).astype(float), 1.0)
+    assert alone.max() < 0.05
+    assert wood[100, 103] > 0.95 and wood[100, 60] < 0.05
+
+
+def test_exposed_trees_are_crooked():
+    k = np.arange(20) * 6.0
+    xy = np.array(np.meshgrid(k, k)).reshape(2, -1).T
+    n = np.ones(len(xy))
+    tan = lambda slope: np.tan(np.radians(slope))
+    risk = lambda xy, altitude, above, slope, bare: float(
+        np.median(f.exposure(xy, altitude * n, above * n, tan(slope) * n, bare * n))
+    )
+    stand = risk(xy, 900, 0, 10, 0)
+    assert stand < 0.05
+    assert risk(xy, 2000, 0, 10, 0) < risk(5 * xy, 2000, 0, 10, 0)  # neighbours shelter
+    for one in ((2000, 0, 10, 0), (900, 12, 10, 0), (900, 0, 60, 0), (900, 0, 10, 1)):
+        assert risk(5 * xy, *one) > risk(5 * xy, 900, 0, 10, 0) + 0.05
+    assert risk(5 * xy, 2000, 12, 55, 0.8) > 0.8
+
+
+def test_shadows_on_a_meadow_are_lifted():
+    photo = np.full((200, 200, 3), (90.0, 115.0, 60.0))
+    photo[90:100, 90:110] = (12, 15, 14)  # the shadow of a tree
+    photo[20:30, 20:40] = (70, 92, 48)  # a damp place
+    out = f.lifted(photo, np.ones((200, 200)), 1.0)
+    assert out[95, 100].mean() > 55
+    assert np.allclose(out[25, 30], photo[25, 30], atol=1)
+    water = np.ones((200, 200))
+    water[85:105, 85:115] = 0
+    assert np.allclose(f.lifted(photo, water, 1.0)[95, 100], photo[95, 100], atol=0.5)

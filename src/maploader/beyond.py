@@ -38,7 +38,9 @@ def share(outside) -> np.ndarray:
     return np.minimum(1, (ALL / np.maximum(outside, 1.0)) ** 1.5)
 
 
-def make(store: swisstopo.Store, out, middle, size: float, far: dict, seed: int) -> dict:
+def make(
+    store: swisstopo.Store, out, middle, size: float, far: dict, seed: int, zero: float
+) -> dict:
     """Writes the table `beyond`; its columns are those of the trees."""
     rng = np.random.default_rng(seed + 1)
     corner = np.asarray(middle, float) - REACH
@@ -79,6 +81,9 @@ def make(store: swisstopo.Store, out, middle, size: float, far: dict, seed: int)
     fir = rng.random(len(x)) < conifer[cell(y), cell(x)]
     pick, turn, w = rng.random((3, len(x)))
     kind = np.where(fir, 8, np.where(tall > 13, 0, 4)) + (4 * pick).astype(int)
+    high = filters.ramp(up + zero, 1500, 2050)
+    worn = fir & (rng.random(len(x)) < 0.75 * high + 0.35 * alone * (1 - high))
+    kind = np.where(worn, 12 + (3 * pick).astype(int), kind)
     # One stands for several: wider, and a little higher. At the end they sink into the photo.
     wide = (0.85 + 0.25 * w) * keep ** (-0.38 * (1 - alone))
     tall = tall * keep**-0.08 * (0.35 + 0.65 * np.clip((REACH - away) / FADE, 0, 1))

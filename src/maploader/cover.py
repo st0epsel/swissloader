@@ -150,10 +150,11 @@ def rock(picture: np.ndarray) -> np.ndarray:
     """Where the national map draws rock: areas of a middle grey, larger than its lines."""
     from scipy import ndimage
 
-    c = picture[..., :3].astype(float)
-    grey = (np.ptp(c, axis=2) < 16) & (c.mean(2) > 95) & (c.mean(2) < 212)
+    c = picture[..., :3]  # in whole numbers: these pictures are large
+    light = c.sum(2, dtype=np.uint16)
+    grey = (c.max(2) - c.min(2) < 16) & (light > 3 * 95) & (light < 3 * 212)
     scale = picture.shape[0] / 1200
-    area = ndimage.gaussian_filter(grey.astype(float), 9 * scale) > 0.45
+    area = ndimage.gaussian_filter(grey.astype(np.float32), 9 * scale) > 0.45
     label, n = ndimage.label(area)
     sizes = ndimage.sum(area, label, np.arange(n + 1))
-    return (sizes[label] > 4000 * scale**2) & (label > 0)
+    return ((sizes > 4000 * scale**2) & (np.arange(n + 1) > 0))[label]

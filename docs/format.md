@@ -25,7 +25,7 @@ The interface between the map loader and AircraftSim. The loader writes a folder
 | `horizon` | distant terrain, or `null` |
 | `skies` | skies whose sun fits the photo |
 | `tables` | lists of things: `file`, `count`, `columns` |
-| `tree_kinds` | how each kind of tree is grown: `shape`, `seed`, `tall`, `tint` |
+| `tree_kinds` | how each kind of tree is grown: `shape`, `seed`, `tall`, `tint`; `worn` (optional): weather-beaten, crooked and with gaps |
 | `meshes` | triangles, three rows each: `file`, `count`, `columns`, `solid` |
 | `models` | shapes for tables of the same name: `file`, `vertices`, `indices`, `picture`, `solid` |
 | `textures` | close-up textures with their mean colour (linear); files `<name>.jpg`, `<name>_n.jpg` |
