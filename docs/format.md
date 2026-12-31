@@ -1,4 +1,4 @@
-# Landscape format, version 1
+# Landscape format, version 2
 
 The interface between the map loader and AircraftSim. The loader writes a folder, the simulator only reads it. Neither imports the other. `maploader check NAME` tests a folder ([format.py](../src/maploader/format.py), only needs NumPy, so the simulator can use a copy).
 
@@ -15,7 +15,7 @@ The interface between the map loader and AircraftSim. The loader writes a folder
 
 | Field | Meaning |
 |---|---|
-| `format`, `name`, `title`, `seed` | 1; the folder's name; for the menu; of everything random |
+| `format`, `name`, `title`, `seed` | 2; the folder's name; for the menu; of everything random |
 | `sources` | has to be shown on the screen |
 | `place` | `crs`, `east`, `north`, `altitude` of the origin |
 | `size` | side of the square area |
@@ -32,9 +32,9 @@ The interface between the map loader and AircraftSim. The loader writes a folder
 | `course` | the line for which the fine tiles were made, with `clear`: its smallest distance from trees and houses; or `null` |
 | `revision`, `files` | fingerprint; length of every file |
 
-**`area`:** `heights` every `step` metres (`f32`, *n* × *n*, *n* = size / step + 1). `ground` on the same grid: `u8` × 4, the shares of grass, gravel, woods and rock. `water` on the same grid: `u8`, or `null`; the terrain there is the water's surface. `photo`: a picture of the whole area, north up.
+**`area`:** `heights` every `step` metres (`f32`, *n* × *n*, *n* = size / step + 1). `ground` on the same grid: `u8` × 4, the shares of grass, gravel, woods and rock. `cover` on the same grid: `u8` × 4, the shares of scree, soil and snow, and how much of the sky trees leave open. `water` on the same grid: `u8`, or `null`; the terrain there is the water's surface. `photo`: a picture of the whole area, north up.
 
-**`tiles`:** `size`, `step`, `ground_step` and `photo_step` hold for all tiles in `list`. Each has `at` (column from the west, row from the south, from 0), `heights`, `ground` and `photo` like the area. Where there is a tile, its heights count, otherwise those of the area. At the outer rim of the fine part both agree.
+**`tiles`:** `size`, `step`, `ground_step` and `photo_step` hold for all tiles in `list`. Each has `at` (column from the west, row from the south, from 0), `heights`, `ground`, `cover` and `photo` like the area. Where there is a tile, its heights count, otherwise those of the area. At the outer rim of the fine part both agree.
 
 **`horizon`:** `spokes` × `rings` points between the radii `inner` and `outer`, which grow by the same factor from ring to ring. `heights` (`f32`, ring by ring from the inside, spokes clockwise from north) already contain the curvature of the earth. `seen` (`u8`) is 0 where a point can't be seen from the area. `photo` has the same layout: clockwise from left to right, outwards from bottom to top. `water` with `width` and `height`, or `null`.
 
@@ -44,15 +44,19 @@ The interface between the map loader and AircraftSim. The loader writes a folder
 
 | Table | Columns | Solid as |
 |---|---|---|
-| `trees` | `east north up height kind turn wide trunk crown` | vertical cylinder of radius `trunk`; whether the crown (radius `crown`) counts is up to the simulator |
+| `trees` | `east north up height kind turn wide trunk crown tone warm` | vertical cylinder of radius `trunk`; whether the crown (radius `crown`) counts is up to the simulator |
 | `rock`, `fern`, `shrub` | `east north up size turn tilt` | `rock`: its model; the others not |
 
-`turn` is in radians, counter-clockwise seen from above. `wide` stretches a tree sideways.
+`turn` is in radians, counter-clockwise seen from above. `wide` stretches a tree sideways. `tone` is its brightness against others of its kind (1: the same), `warm` its colour from bluish (below 0) to yellowish (above 0).
 
-**Meshes** `houses` (detailed) and `around` (coarse) have the columns `east north up`, the normal `nx ny nz`, `u v` in metres, and `material`: 0 plaster, 1 wood, 2 tiles, 3 glass, 4 white, 5 shutter, 6 stone. For plaster the decimals are the height in metres / 100 above which the wall is wood.
+**Meshes** `houses` (detailed) and `around` (coarse) have the columns `east north up`, the normal `nx ny nz`, `u v` in metres, and `material`: 0 plaster, 1 wood, 2 tiles, 3 glass, 4 white, 5 shutter, 6 stone. For plaster the decimals are the height in metres / 100 above which the wall is wood. For tiles the decimals hold the colour of the roof (`tinted` in [buildings.py](../src/maploader/buildings.py)).
 
 ## Courses
 
 Gates, own objects and laps stay in a map file of the simulator with `"landscape": "<name>"`, so several courses can share one landscape. Its gates get a `look`, and the course can choose a `sky`. The simulator knows `landscape`; `look` and `sky` aren't used anywhere yet.
 
 The heights of the gates count from the origin of the landscape, not from the ground below them. They can be negative.
+
+## Changes
+
+- **2:** `cover` for the area and each tile, `tone` and `warm` for trees, colour of roofs, textures `cliff`, `scree`, `soil` and `snow`.

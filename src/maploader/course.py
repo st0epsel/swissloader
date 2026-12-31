@@ -14,6 +14,8 @@ import numpy as np
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
+from .format import CORNERS, FORMAT, TREES
+
 GATE = (9.0, 6.0)  # [m] opening: width, height
 RADIUS, CLIMB = 109.0, 9.0  # [m], [degrees] tightest bend, steepest climb
 LENGTH = (3000.0, 3300.0)  # [m] of one lap
@@ -64,6 +66,8 @@ class Solid:
 
     def __init__(self, folder: Path):
         info = json.loads((folder / "landscape.json").read_text(encoding="utf-8"))
+        if info["format"] != FORMAT:
+            raise ValueError(f"{folder.name} has the format {info['format']}, needed is {FORMAT}")
         read = lambda name, n: np.fromfile(folder / name, "<f4").reshape(-1, n)
         self.half, area, tiles = info["size"] / 2, info["area"], info["tiles"]
         self.step, self.side = area["step"], tiles["size"]
@@ -71,10 +75,10 @@ class Solid:
         n = round(self.side / tiles["step"]) + 1
         self.tiles = [(t["at"], read(t["heights"], n)) for t in tiles["list"]]
         self.fine = tiles["step"]
-        t = read(info["tables"]["trees"]["file"], 9)
+        t = read(info["tables"]["trees"]["file"], len(TREES))
         self.trees, self.top, self.crown = t[:, [1, 0]], t[:, 2] + t[:, 3], t[:, 8]
         self.near = cKDTree(self.trees)
-        corners = [read(m["file"], 9)[:, [1, 0, 2]] for m in info["meshes"].values()]
+        corners = [read(m["file"], len(CORNERS))[:, [1, 0, 2]] for m in info["meshes"].values()]
         self.houses = _filled(np.concatenate(corners).reshape(-1, 3, 3))
         self.near_house = cKDTree(self.houses[:, :2]) if len(self.houses) else None
 

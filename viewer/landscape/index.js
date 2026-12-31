@@ -8,12 +8,25 @@ import { buildHouses } from "./houses.js";
 import { buildPlants } from "./plants.js";
 import { Shadows } from "./shadows.js";
 import { Sky } from "./sky.js";
-import { buildHorizon, buildTerrain } from "./terrain.js";
+import { SURFACES, buildHorizon, buildTerrain } from "./terrain.js";
 import { buildTrees } from "./trees.js";
 import { View } from "./view.js";
 
-export const FORMAT = 1, NEAR = 0.15, FAR = 60000;
+export const FORMAT = 2, NEAR = 0.15, FAR = 60000;
 const FOG = U.uFog.value.toArray();
+
+// The direction of the ground at each value of a grid as a picture, and in its last channel how
+// far it lies below its surroundings (dark: a hollow, bright: a ridge). So that the relief stays
+// when the mesh gets coarse with distance.
+function shapeOf(h, n, step) {
+  const out = new Uint8Array(4 * n * n), at = (i, j) => h[Math.min(n - 1, Math.max(0, i)) * n + Math.min(n - 1, Math.max(0, j))];
+  for (let i = 0, k = 0; i < n; i++) for (let j = 0; j < n; j++, k += 4) {
+    const gx = (at(i, j + 1) - at(i, j - 1)) / (2 * step), gz = -(at(i + 1, j) - at(i - 1, j)) / (2 * step), l = 1 / Math.hypot(gx, 1, gz), y = at(i, j);
+    let around = 0; for (const r of [2, 5]) around += at(i + r, j) + at(i - r, j) + at(i, j + r) + at(i, j - r); // across the slope this is 0
+    out[k] = 127.5 - 127.5 * gx * l; out[k + 1] = 127.5 + 127.5 * l; out[k + 2] = 127.5 - 127.5 * gz * l; out[k + 3] = Math.min(255, Math.max(0, 128 + 90 * (y - around / 8) * l / step));
+  }
+  return out;
+}
 
 export class Landscape {
   // get(name): a Response. options: sky (name), skyPixels, shadowPixels, lift (everything is drawn so many metres higher)
@@ -40,12 +53,12 @@ export class Landscape {
       const t = new THREE.DataArrayTexture(out, w, h, names.length); if (colour) t.colorSpace = THREE.SRGBColorSpace; return smooth(t);
     };
     const layers = async (names, n, k) => { const out = new Uint8Array(k * n * n * names.length); await Promise.all(names.map(async (v, i) => out.set(await bytes(v), k * n * n * i))); return smooth(new THREE.DataArrayTexture(out, n, n, names.length)); };
-    const grey = (a, w, h) => smooth(Object.assign(new THREE.DataTexture(a, w, h, THREE.RedFormat), { unpackAlignment: 1 })), names = ["grass", "gravel", "forest", "rock"], H = info.horizon;
+    const grey = (a, w, h) => smooth(Object.assign(new THREE.DataTexture(a, w, h, THREE.RedFormat), { unpackAlignment: 1 })), names = SURFACES, H = info.horizon;
     await Promise.all([
-      floats(info.area.heights).then((a) => { d.area = up(a); }), bytes(info.area.ground).then((a) => { tex.areaKinds = smooth(new THREE.DataTexture(a, info.nArea, info.nArea)); }), picture(info.area.photo).then((t) => { tex.area = t; }),
+      floats(info.area.heights).then((a) => { d.area = up(a); tex.areaShape = smooth(new THREE.DataTexture(shapeOf(a, info.nArea, info.area.step), info.nArea, info.nArea)); }), bytes(info.area.cover).then((a) => { tex.areaCover = smooth(new THREE.DataTexture(a, info.nArea, info.nArea)); }), bytes(info.area.ground).then((a) => { tex.areaKinds = smooth(new THREE.DataTexture(a, info.nArea, info.nArea)); }), picture(info.area.photo).then((t) => { tex.area = t; }),
       (info.area.water ? bytes(info.area.water) : Promise.resolve(new Uint8Array(info.nArea ** 2))).then((a) => { tex.areaWater = grey(a, info.nArea, info.nArea); }),
-      Promise.all(T.list.map((t) => floats(t.heights).then((a) => up(a)))).then((a) => { d.tiles = a; const all = new Float32Array(nT * nT * N); a.forEach((v, i) => all.set(v, nT * nT * i)); tex.tileHeights = new THREE.DataArrayTexture(all, nT, nT, N); Object.assign(tex.tileHeights, { format: THREE.RedFormat, type: THREE.FloatType, needsUpdate: true }); }),
-      layers(T.list.map((t) => t.ground), info.nKinds, 4).then((t) => { tex.tileKinds = t; }), stack(T.list.map((t) => t.photo), true).then((t) => { tex.tilePhoto = t; }),
+      Promise.all(T.list.map((t) => floats(t.heights).then((a) => up(a)))).then((a) => { d.tiles = a; const shapes = new Uint8Array(4 * nT * nT * N); a.forEach((v, i) => shapes.set(shapeOf(v, nT, T.step), 4 * nT * nT * i)); tex.tileShape = smooth(new THREE.DataArrayTexture(shapes, nT, nT, N)); const all = new Float32Array(nT * nT * N); a.forEach((v, i) => all.set(v, nT * nT * i)); tex.tileHeights = new THREE.DataArrayTexture(all, nT, nT, N); Object.assign(tex.tileHeights, { format: THREE.RedFormat, type: THREE.FloatType, needsUpdate: true }); }),
+      layers(T.list.map((t) => t.ground), info.nKinds, 4).then((t) => { tex.tileKinds = t; }), layers(T.list.map((t) => t.cover), info.nKinds, 4).then((t) => { tex.tileCover = t; }), stack(T.list.map((t) => t.photo), true).then((t) => { tex.tilePhoto = t; }),
       stack(names.map((k) => `${k}.jpg`), true).then((t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; tex.surfaces = t; }), stack(names.map((k) => `${k}_n.jpg`), false).then((t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; tex.bumps = t; }),
       ...["wood", "plaster", "tiles", "bark"].map((k) => picture(`${k}.jpg`, { tile: true }).then((t) => { tex[k] = t; })), ...["wood", "tiles"].map((k) => picture(`${k}_n.jpg`, { tile: true, colour: false }).then((t) => { tex[`${k}_n`] = t; })),
       ...["leaves", "fir"].map((k) => cutout(`${k}.png`, true).then((t) => { tex[k] = t; })),

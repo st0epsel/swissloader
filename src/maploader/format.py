@@ -8,13 +8,13 @@ from pathlib import Path
 
 import numpy as np
 
-FORMAT = 1
+FORMAT = 2
 FIELDS = {
     "format", "name", "title", "seed", "sources", "place", "size", "sun", "area", "tiles",
     "horizon", "skies", "tables", "tree_kinds", "meshes", "models", "textures", "course",
     "revision", "files",
 }  # fmt: skip
-TREES = ("east", "north", "up", "height", "kind", "turn", "wide", "trunk", "crown")
+TREES = ("east", "north", "up", "height", "kind", "turn", "wide", "trunk", "crown", "tone", "warm")
 THINGS = ("east", "north", "up", "size", "turn", "tilt")
 CORNERS = ("east", "north", "up", "nx", "ny", "nz", "u", "v", "material")
 
@@ -49,7 +49,7 @@ def check(folder: Path) -> list[str]:
     except (OSError, ValueError) as e:
         return [f"landscape.json can't be read: {e}"]
     if not isinstance(info, dict) or info.get("format") != FORMAT:
-        return ["not a landscape of format 1"]
+        return [f"not a landscape of format {FORMAT}"]
     bad = [f"unknown field {k}" for k in sorted(info.keys() - FIELDS)]
     bad += [f"{k} is missing" for k in sorted(FIELDS - info.keys())]
     if bad:
@@ -84,6 +84,7 @@ def check(folder: Path) -> list[str]:
     m = round(size / area["step"]) + 1
     numbers(area["heights"], m * m, "area")
     numbers(area["ground"], 4 * m * m, "area", "u1")
+    numbers(area["cover"], 4 * m * m, "area", "u1")
     there(area["photo"], "area")
     if area["water"]:
         numbers(area["water"], m * m, "area", "u1")
@@ -93,6 +94,7 @@ def check(folder: Path) -> list[str]:
         what = f"tile {t['at']}"
         numbers(t["heights"], n * n, what)
         numbers(t["ground"], 4 * k * k, what, "u1")
+        numbers(t["cover"], 4 * k * k, what, "u1")
         there(t["photo"], what)
         if not all(0 <= v < count for v in t["at"]):
             bad.append(f"{what}: lies outside the area")
@@ -126,7 +128,7 @@ def check(folder: Path) -> list[str]:
             a = a.reshape(-1, len(TREES))
             if a[:, 4].min() < 0 or a[:, 4].max() >= len(info["tree_kinds"]):
                 bad.append("trees: a kind that doesn't exist")
-            if a[:, [3, 6, 7, 8]].min() <= 0:
+            if a[:, [3, 6, 7, 8, 9]].min() <= 0:
                 bad.append("trees: sizes have to be larger than 0")
             if abs(a[:, :2]).max() > size / 2:
                 bad.append("trees: some stand outside the area")

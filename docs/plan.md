@@ -28,9 +28,9 @@ The 300 × 300 m test piece at the Bürgenstock looks good, but ran at 24 fps, 1
 | Step | State |
 |---|---|
 | 0 own repository | done, except for moving the folder and the first commit |
-| 1 format | done: [format.md](format.md), checked by `maploader check` and tests |
+| 1 format | done, now version 2: [format.md](format.md), checked by `maploader check` and tests |
 | 2 renderer | built; **waiting for the frame rate on a real graphics card** |
-| 3 loader | open. `maploader piece` already makes 3 × 3 km with 500 × 500 m of fine tiles. Two courses as proofs of concept in `courses/`, with gates in the preview |
+| 3 loader | open. `maploader piece` already makes 3 × 3 km with 500 × 500 m of fine tiles, at any place, and finds out kinds of ground, trees and the sun itself. Two courses as proofs of concept in `courses/`, with gates in the preview |
 | 4 AircraftSim | first version: maps with a `landscape` can be flown, terrain, trees and houses are solid in the game layer. Open: contact with slopes, `look`, `sky` |
 
 Changed while building: the coarse part is one grid and one photo (0.73 m) instead of 140 tiles, with fine tiles on top. Lakes are a mask, because the terrain already contains their surface. The step 2 landscape is 3 × 3 km at once, so that the measured frame rate counts.
@@ -52,7 +52,7 @@ Changed while building: the coarse part is one grid and one photo (0.73 m) inste
 - **Everything that can be hit is in the file**, including kind, width and turn of each tree, which the viewer chooses at random today. The renderer only invents what can't be hit, like grass.
 - **Course = AircraftSim's map file** (`sim/maps.py`: `gates` with `at`, `heading`, `size`, plus `laps`), with two new fields: `landscape`, and `look` for each gate. Several courses can share one landscape.
 - The landscape stores the course line its detail was made for. Moving a gate a little needs nothing; far away, the program says that the ground there is still coarse.
-- **Sky:** the landscape stores the direction of the sun in its photo (`sun`) and the skies that fit, each with picture, light and haze colours. The course can choose one (`sky`), otherwise the first counts. For new places the loader estimates the sun from the shadows of houses in the photo; you can correct it in the preview.
+- **Sky:** the landscape stores the direction of the sun in its photo (`sun`) and the skies that fit, each with picture, light and haze colours. The course can choose one (`sky`), otherwise the first counts. For new places the loader estimates the sun from light and shadow in the photo (done); you can correct it in the preview.
 - **Water** is stored as outlines with a level, so that the lake can reflect.
 - `maploader check NAME`: lengths, missing files, impossible values, fingerprint.
 - `piece.py` writes the test piece in this format.

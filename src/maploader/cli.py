@@ -62,7 +62,7 @@ def main():
     make.add_argument("name")
     make.add_argument("--at", default="2669650,1204270", help="the middle (LV95)")
     make.add_argument("--sun", type=sun, metavar="AZIMUTH,HEIGHT",
-                      help="of the aerial photo [degrees]; if missing: Buergenstock")  # fmt: skip
+                      help="of the aerial photo [degrees]; if missing: from the photo")  # fmt: skip
     make.add_argument("--replace", action="store_true", help="overwrite an existing one")
     for what, text in (("show", "look at it in the browser"), ("fly", "fly along a course")):
         show = sub.add_parser(what, help=text)

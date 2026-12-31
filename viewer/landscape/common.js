@@ -74,19 +74,20 @@ export class Copies {
     this.most = most; this.count = 0; this.group = new THREE.Group();
     this.a = new THREE.InstancedBufferAttribute(new Float32Array(4 * most), 4).setUsage(THREE.DynamicDrawUsage);
     this.b = new THREE.InstancedBufferAttribute(new Float32Array(4 * most), 4).setUsage(THREE.DynamicDrawUsage);
+    this.tone = new THREE.InstancedBufferAttribute(new Float32Array(most), 1).setUsage(THREE.DynamicDrawUsage);
     this.meshes = parts.map(([geo, mat]) => {
       const g = new THREE.InstancedBufferGeometry(); for (const k of Object.keys(geo.attributes)) g.setAttribute(k, geo.attributes[k]);
-      g.setIndex(geo.index); g.setAttribute("a", this.a); g.setAttribute("b", this.b); g.instanceCount = 0;
+      g.setIndex(geo.index); g.setAttribute("a", this.a); g.setAttribute("b", this.b); g.setAttribute("tone", this.tone); g.instanceCount = 0;
       const m = new THREE.Mesh(g, mat); m.frustumCulled = false; this.group.add(m); return m;
     });
   }
-  add(x, y, z, size, turn, wide, tilt, share) {
+  add(x, y, z, size, turn, wide, tilt, share, tone = 32639) {
     if (this.count >= this.most) return;
-    const k = 4 * this.count++, a = this.a.array, b = this.b.array;
+    this.tone.array[this.count] = tone; const k = 4 * this.count++, a = this.a.array, b = this.b.array;
     a[k] = x; a[k + 1] = y; a[k + 2] = z; a[k + 3] = size; b[k] = turn; b[k + 1] = wide; b[k + 2] = tilt; b[k + 3] = share;
   }
   done() {
-    for (const t of [this.a, this.b]) { t.clearUpdateRanges(); t.addUpdateRange(0, 4 * this.count); t.needsUpdate = true; }
+    for (const t of [this.a, this.b, this.tone]) { t.clearUpdateRanges(); t.addUpdateRange(0, t.itemSize * this.count); t.needsUpdate = true; }
     for (const m of this.meshes) { m.geometry.instanceCount = this.count; m.visible = this.count > 0; }
   }
 }

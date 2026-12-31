@@ -56,3 +56,19 @@ The goal: 60 pictures per second on a laptop, good from 1 m above the grass to t
 | Same input, same result | Everything random comes from the seed | done |
 | Effort where one flies | Full detail near the course, less beside it | step 3 |
 | Nothing impossible | No tree in a house, no grass on a road, no fir in water: checked after placing | in part; step 3 |
+
+## Learn from the data ([filters.py](../src/maploader/filters.py))
+
+Rules for any place; nothing is set by hand for one landscape. Tried on eight places drawn at random.
+
+| Trick | How | State |
+|---|---|---|
+| Where the sun stood | The direction whose computed light and shadow fits the photo best | done |
+| Photo without sun and shadow | The photo is divided by the computed light. How much light is left in shade is measured at the borders of shadows. Photos are put together from several flights, so ground that is blue and dark also counts as shade | done; deep shade keeps little detail |
+| What stands on the ground | Surface model minus terrain: height, density and gaps of the woods, low growth, trees that the list lacks (a fifth to a third of all) | done; no trees above 2400 m, where only errors are left |
+| Conifer or not | The forest inventory knows the share in an area. Which tree it is follows from colour and shape, learnt for each landscape; the share stays | done, weak: colour and shape explain 8 to 42 % of the inventory |
+| Colour of each tree | From the photo at its crown | done |
+| Kind of bare ground | Colour, slope and drawn rock give rock, scree, soil and snow | done |
+| Stretched rock | Where a slope stretches the photo or trees hide the rock, the colour comes from well-seen rock around, from near to far. Close up, textures are laid on from three sides | done; grass on steep ground can still look stretched |
+| Rougher rock | Terrain is smoother than rock. Its own roughness is measured from wave to wave and continued to smaller ones | done, two steps |
+| Pieces of terrain by error | A piece is drawn coarser when nobody can see the difference | done |

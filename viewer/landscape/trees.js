@@ -97,27 +97,31 @@ function fir(seed, simple = false) {
   return [wood.geometry(), boughs.geometry()];
 }
 
+// In a closed stand little light reaches the lower part of a crown; a tree with room (wide) is lit all over.
+const DEEP = "float deep(float high, float wide) { return mix(1.0, 0.42 + 0.58 * smoothstep(0.3, 0.92, high), 1.0 - smoothstep(0.85, 1.25, wide)); }";
+// Brightness and warmth of one tree against its neighbours, as one number.
+const pack = (tone, warm) => Math.round(Math.min(2, tone) * 127) * 256 + Math.round((Math.max(-1, Math.min(1, warm)) * 0.5 + 0.5) * 255);
 // Light on leaves: it wraps around the crown, and some comes through from behind.
 // Every tree is a little lighter or darker than the next.
-const LEAF = `float own(float turn) { return 0.8 + 0.4 * fract(turn * 5.77); }
+const LEAF = `vec3 own(float turn, float tint) { float t = floor(tint / 256.0) / 127.0, w = (tint - floor(tint / 256.0) * 256.0) / 127.5 - 1.0; w = w * 0.35 + 0.14 * (fract(turn * 3.31) - 0.5); return (0.88 + 0.24 * fract(turn * 5.77)) * t * vec3(1.0 + w, 1.0 + 0.25 * w, 1.0 - 0.8 * w); }
 vec3 leaf(vec3 c, vec3 n, float open, vec3 p) { float wrap = clamp((dot(n, uSun) + 0.35) / 1.35, 0.0, 1.0), direct = cloud(p), back = pow(max(0.0, dot(normalize(p - cameraPosition), uSun)), 3.0);
-  return c * (skylight(n) * mix(0.3, 1.0, open) + uBeam * direct * (wrap * mix(0.12, 1.0, open) + 0.5 * back * open * vec3(1.0, 1.15, 0.45))); }`;
+  return c * (skylight(n) * mix(0.42, 1.0, open) + uBeam * direct * (wrap * mix(0.12, 1.0, open) + 0.5 * back * open * vec3(1.0, 1.15, 0.45))); }`;
 const SWAY = `vec3 sway(vec3 p, vec3 root, float k) { float gust = sin(uTime * 1.1 + root.x * 0.13 + root.z * 0.09) * 0.5 + 0.5;
   return p + vec3(sin(uTime * 2.3 + p.x + p.y * 1.7), 0.5 * sin(uTime * 3.1 + p.z * 1.3), cos(uTime * 1.9 + p.z + p.y)) * 0.045 * k * (0.35 + gust); }`;
 
-export function leafy(map, tint, wind = 1) {
+export function leafy(map, tint, wind = 1, toned = false) {
   return material({ side: THREE.DoubleSide, ...SOFT, uniforms: { map: { value: map }, tint: { value: new THREE.Color(tint) } },
-    vertex: `${COPY} attribute float sway1, open; varying vec2 vU; varying vec3 vP, vN; varying float vO, vS; flat varying float vT; ${SWAY}
-      void main() { vU = uv; vP = sway(placed(position), a.xyz, sway1 * ${wind.toFixed(2)}); vN = turned(normal); vO = open; vS = b.w; vT = b.x; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
-    fragment: `uniform sampler2D map; uniform vec3 tint; varying vec2 vU; varying vec3 vP, vN; varying float vO, vS; flat varying float vT; ${SHOWN} ${LEAF}
+    vertex: `${COPY} attribute float sway1, open; ${toned ? `attribute float tone; ${DEEP}` : ""} varying vec2 vU; varying vec3 vP, vN; varying float vO, vS; flat varying float vT, vTone; ${SWAY}
+      void main() { vU = uv; vP = sway(placed(position), a.xyz, sway1 * ${wind.toFixed(2)}); vN = turned(normal); vO = open${toned ? " * deep(position.y, b.y)" : ""}; vS = b.w; vT = b.x; vTone = ${toned ? "tone" : "32639.0"}; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
+    fragment: `uniform sampler2D map; uniform vec3 tint; varying vec2 vU; varying vec3 vP, vN; varying float vO, vS; flat varying float vT, vTone; ${SHOWN} ${LEAF}
       void main() { vec4 t = texture2D(map, vU); float k = cutout(t.a, vU, vec2(textureSize(map, 0))); if (k < 0.02 || hidden(vS)) discard;
-        gl_FragColor = vec4(haze(leaf(t.rgb * tint * own(vT), normalize(vN), vO, vP), vP), k);${END}}` });
+        gl_FragColor = vec4(haze(leaf(t.rgb * tint * own(vT, vTone), normalize(vN), vO, vP), vP), k);${END}}` });
 }
-export function solid(map, bump, tint = "#ffffff", dim = 1) { // bark and stone
-  return material({ uniforms: { map: { value: map }, tint: { value: new THREE.Color(tint) } },
-    vertex: `${COPY} varying vec2 vU; varying vec3 vP, vN; varying float vS; void main() { vU = uv; vP = placed(position); vN = turned(normal); vS = b.w; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
-    fragment: `uniform sampler2D map; uniform vec3 tint; varying vec2 vU; varying vec3 vP, vN; varying float vS; ${SHOWN}
-      void main() { if (hidden(vS)) discard; vec3 n = normalize(vN); gl_FragColor = vec4(haze(lit(texture2D(map, vU).rgb * tint * ${dim.toFixed(2)}, n, sunlit(vP, n) * cloud(vP)), vP), 1.0);${END}}` });
+export function solid(map, bump, tint = "#ffffff", dim = 1, ground = null) { // bark and stone. ground: photo of the area and its size, whose colour a stone takes
+  return material({ uniforms: { map: { value: map }, uGround: { value: ground && ground.photo }, tint: { value: new THREE.Color(tint) } },
+    vertex: `${COPY} uniform sampler2D uGround; flat varying vec3 vC; varying vec2 vU; varying vec3 vP, vN; varying float vS; void main() { vC = ${ground ? `textureLod(uGround, vec2(a.x, -a.z) / ${ground.size.toFixed(1)} + 0.5, 1.5).rgb` : "vec3(1.0)"}; vU = uv; vP = placed(position); vN = turned(normal); vS = b.w; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
+    fragment: `uniform sampler2D map; uniform vec3 tint; flat varying vec3 vC; varying vec2 vU; varying vec3 vP, vN; varying float vS; ${SHOWN}
+      void main() { if (hidden(vS)) discard; vec3 n = normalize(vN), t = texture2D(map, vU).rgb; ${ground ? "t = vC * mix(1.0, dot(t, vec3(0.3, 0.5, 0.2)) / max(dot(textureLod(map, vec2(0.5), 20.0).rgb, vec3(0.3, 0.5, 0.2)), 0.01), 0.85);" : ""} gl_FragColor = vec4(haze(lit(t * tint * ${dim.toFixed(2)}, n, sunlit(vP, n) * cloud(vP)), vP), 1.0);${END}}` });
 }
 export function dark(map) { // for shadow pictures
   return material({ light: false, side: THREE.DoubleSide, uniforms: { map: { value: map } }, vertex: `${COPY} varying vec2 vU; void main() { vU = uv; gl_Position = projectionMatrix * viewMatrix * vec4(placed(position), 1.0); }`,
@@ -151,14 +155,14 @@ function portraits(kinds, tex, renderer) {
 }
 
 export function buildTrees(info, rows, tex, renderer) {
-  const W = 9, count = rows.length / W, group = new THREE.Group(), kinds = info.tree_kinds.map(({ shape, seed, tall, tint }) => {
+  const W = 11, count = rows.length / W, group = new THREE.Group(), kinds = info.tree_kinds.map(({ shape, seed, tall, tint }) => {
     const grown = (simple) => shape === "fir" ? fir(seed, simple) : broadleaf(seed, tall, simple); const full = grown(false), low = grown(true); shaded(low[1], full[1]); shaded(full[1]); return { full, low, map: shape === "fir" ? tex.fir : tex.leaves, tint, fir: shape === "fir" };
   });
   for (const k of kinds) for (const g of [...k.full, ...k.low]) { g.setAttribute("sway1", g.attributes.sway); }
   // Sorted into cells, so that most of them are decided on together.
   const side = Math.ceil(info.size / CELL), cellOf = (i) => Math.min(side - 1, Math.floor((rows[W * i + 1] + info.size / 2) / CELL)) * side + Math.min(side - 1, Math.floor((rows[W * i] + info.size / 2) / CELL));
   const order = Uint32Array.from({ length: count }, (_, i) => i).sort((p, q) => cellOf(p) - cellOf(q)), T = new Float32Array(8 * count), cells = [];
-  order.forEach((o, i) => { const r = rows.subarray(W * o, W * o + W); T.set([r[0], r[2] - 0.12, -r[1], r[3], r[5], r[6], r[4], 0], 8 * i); });
+  order.forEach((o, i) => { const r = rows.subarray(W * o, W * o + W); T.set([r[0], r[2] - 0.12, -r[1], r[3], r[5], r[6], r[4], pack(r[9], r[10])], 8 * i); });
   for (let i = 0, c = null; i < count; i++) {
     const id = cellOf(order[i]); if (!c || c.id !== id) { c = { id, from: i, to: i, low: 1e9, high: -1e9 }; cells.push(c); }
     c.to = i + 1; c.low = Math.min(c.low, T[8 * i + 1]); c.high = Math.max(c.high, T[8 * i + 1] + 1.04 * T[8 * i + 3]);
@@ -166,30 +170,30 @@ export function buildTrees(info, rows, tex, renderer) {
   for (const c of cells) { c.x = (c.id % side + 0.5) * CELL - info.size / 2; c.z = info.size / 2 - (Math.floor(c.id / side) + 0.5) * CELL; c.y = 0.5 * (c.low + c.high); c.r = Math.hypot(0.71 * CELL + 5, 0.5 * (c.high - c.low)); }
   const bark = solid(tex.bark, null, "#ffffff", 1.15), most = 700, shade = new THREE.Group();
   for (const k of kinds) {
-    k.map.anisotropy = 4; const leaf = leafy(k.map, k.tint); k.near = new Copies([[k.full[0], bark], [k.full[1], leaf]], most); k.mid = new Copies([[k.low[0], bark], [k.low[1], leaf]], 6000); k.cast = new Copies([[k.low[0], dark(null)], [k.low[1], dark(k.map)]], 6000);
+    k.map.anisotropy = 4; const leaf = leafy(k.map, k.tint, 1, true); k.near = new Copies([[k.full[0], bark], [k.full[1], leaf]], most); k.mid = new Copies([[k.low[0], bark], [k.low[1], leaf]], 6000); k.cast = new Copies([[k.low[0], dark(null)], [k.low[1], dark(k.map)]], 6000);
     group.add(k.near.group, k.mid.group); shade.add(k.cast.group); for (const m of [...k.near.meshes, ...k.mid.meshes]) m.renderOrder = 2;
   }
   // The pictures: one square for each tree, of which only the number is sent.
-  const atlas = portraits(kinds, tex, renderer), wide = 1024, data = new THREE.DataTexture(new Float32Array(4 * wide * Math.ceil(2 * count / wide)), wide, Math.ceil(2 * count / wide), THREE.RGBAFormat, THREE.FloatType); data.image.data.set(T); data.needsUpdate = true;
+  const atlas = portraits(kinds, tex, renderer), wide = 1024, deep = Math.max(1, Math.ceil(2 * count / wide)), data = new THREE.DataTexture(new Float32Array(4 * wide * deep), wide, deep, THREE.RGBAFormat, THREE.FloatType); data.image.data.set(T); data.needsUpdate = true;
   const ids = new THREE.InstancedBufferAttribute(new Float32Array(2 * count), 2).setUsage(THREE.DynamicDrawUsage), g = new THREE.InstancedBufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); g.setAttribute("id", ids);
   const N = kinds.length.toFixed(1), fetch = `uniform sampler2D uTrees; vec4 tree(int i, int k) { int n = 2 * i + k; return texelFetch(uTrees, ivec2(n % ${wide}, n / ${wide}), 0); }`;
   const cards = new THREE.Mesh(g, material({ side: THREE.DoubleSide, ...SOFT, uniforms: { uTrees: { value: data }, uColour: { value: atlas.colour }, uShape: { value: atlas.shape } },
-    vertex: `attribute vec2 id; ${fetch} varying vec2 vU; varying vec3 vP; flat varying vec4 vWay; flat varying float vS, vMix;
-      void main() { vec4 p = tree(int(id.x), 0), q = tree(int(id.x), 1); vec3 to = cameraPosition - p.xyz; vec2 f = normalize(to.xz); float c = cos(q.x), s = sin(q.x), rnd = fract(q.x * 7.31);
+    vertex: `attribute vec2 id; ${fetch} ${DEEP} varying vec2 vU; varying vec3 vP; flat varying vec4 vWay; flat varying float vS, vMix, vTone; varying float vO;
+      void main() { vTone = 0.0; vec4 p = tree(int(id.x), 0), q = tree(int(id.x), 1); vec3 to = cameraPosition - p.xyz; vec2 f = normalize(to.xz); float c = cos(q.x), s = sin(q.x), rnd = fract(q.x * 7.31);
         float e = atan(to.y - 0.5 * p.w, length(to.xz)) > 0.3 + 0.14 * (rnd - 0.5) ? 1.0 : 0.0, way = fract(atan(s * f.x + c * f.y, c * f.x - s * f.y) / 6.2831853) * ${WAYS}.0; // the direction as the tree sees it
         vec3 up = e > 0.5 ? vec3(-f.x * ${Math.sin(RISE).toFixed(4)}, ${Math.cos(RISE).toFixed(4)}, -f.y * ${Math.sin(RISE).toFixed(4)}) : vec3(0.0, 1.0, 0.0);
         vP = p.xyz + p.w * (vec3(0.0, ${MIDDLE}, 0.0) + vec3(f.y, 0.0, -f.x) * position.x * ${WIDE} * q.y + up * position.y * mix(${TALL[0]}, ${TALL[1]}, e));
-        vU = position.xy * 0.5 + 0.5; vWay = vec4(floor(way) + e * ${WAYS}.0, mod(floor(way) + 1.0, ${WAYS}.0) + e * ${WAYS}.0, q.z, q.x); vMix = fract(way); vS = id.y; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
-    fragment: `uniform sampler2D uColour, uShape; varying vec2 vU; varying vec3 vP; flat varying vec4 vWay; flat varying float vS, vMix; ${SHOWN} ${LEAF}
+        vU = position.xy * 0.5 + 0.5; vWay = vec4(floor(way) + e * ${WAYS}.0, mod(floor(way) + 1.0, ${WAYS}.0) + e * ${WAYS}.0, q.z, q.x); vMix = fract(way); vS = id.y; vTone = q.w; vO = deep((vP.y - p.y) / p.w, q.y); gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
+    fragment: `uniform sampler2D uColour, uShape; varying vec2 vU; varying vec3 vP; flat varying vec4 vWay; flat varying float vS, vMix, vTone; varying float vO; ${SHOWN} ${LEAF}
       void main() { if (hidden(vS)) discard; vec2 q = clamp(vU, 0.012, 0.988), size = vec2(${2 * WAYS}.0, ${N}), dx = 0.6 * dFdx(vU) / size, dy = 0.6 * dFdy(vU) / size, u = vec2(vWay.x + q.x, vWay.z + q.y) / size, v = vec2(vWay.y + q.x, vWay.z + q.y) / size;
         vec4 c = mix(textureGrad(uColour, u, dx, dy), textureGrad(uColour, v, dx, dy), vMix), m = mix(textureGrad(uShape, u, dx, dy), textureGrad(uShape, v, dx, dy), vMix);
         float k = cutout(c.a, vU, vec2(128.0, 256.0)); if (k < 0.02) discard; vec3 n = normalize(m.xyz * 2.0 - 1.0), t = c.rgb / max(c.a, 0.05); float s = sin(vWay.w), o = cos(vWay.w);
-        n = vec3(o * n.x + s * n.z, n.y, o * n.z - s * n.x); gl_FragColor = vec4(haze(leaf(t * t * own(vWay.w), n, m.a, vP), vP), k);${END}}` }));
+        n = vec3(o * n.x + s * n.z, n.y, o * n.z - s * n.x); gl_FragColor = vec4(haze(leaf(t * t * own(vWay.w, vTone), n, m.a * vO, vP), vP), k);${END}}` }));
   cards.frustumCulled = false; cards.renderOrder = 3; group.add(cards);
   // For the coarse shadow picture: a disc towards the sun for each tree.
   const disc = new THREE.InstancedBufferGeometry(), ring = [0, 0, 0]; for (let i = 0; i < 7; i++) ring.push(Math.cos(i * 0.8976), Math.sin(i * 0.8976), 0); disc.setAttribute("position", new THREE.Float32BufferAttribute(ring, 3)); disc.setIndex(Array.from({ length: 7 }, (_, i) => [0, 1 + i, 1 + (i + 1) % 7]).flat());
   disc.setAttribute("id", new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => i), 1)); disc.instanceCount = count;
-  const discs = new THREE.Mesh(disc, new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uTrees: { value: data }, uSun: U.uSun }, vertexShader: `attribute float id; ${fetch} uniform vec3 uSun; void main() { vec4 p = tree(int(id), 0), q = tree(int(id), 1); float w = q.z > 5.5 ? 0.13 : 0.3; vec3 r = normalize(cross(uSun, vec3(0.0, 1.0, 0.0))), u = cross(r, uSun);
+  const discs = new THREE.Mesh(disc, new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uTrees: { value: data }, uSun: U.uSun }, vertexShader: `attribute float id; ${fetch} uniform vec3 uSun; void main() { vec4 p = tree(int(id), 0), q = tree(int(id), 1); float w = q.z > 7.5 ? 0.13 : 0.3; vec3 r = normalize(cross(uSun, vec3(0.0, 1.0, 0.0))), u = cross(r, uSun);
     gl_Position = projectionMatrix * viewMatrix * vec4(p.xyz + p.w * (vec3(0.0, 0.58, 0.0) + r * position.x * w * q.y + u * position.y * 0.36), 1.0); }`, fragmentShader: "void main() { gl_FragColor = vec4(1.0); }" })); discs.frustumCulled = false;
 
   const seen = [];
@@ -204,8 +208,8 @@ export function buildTrees(info, rows, tex, renderer) {
         const o = 8 * i, x = T[o], y = T[o + 1], z = T[o + 2], h = T[o + 3], d = Math.hypot(x - p.x, Math.max(0, p.y - y - h, y - p.y), z - p.z), k = kinds[T[o + 6]];
         const first = Math.min(1, Math.max(0, (FULL[1] - d) / (FULL[1] - FULL[0]))), second = Math.min(1, Math.max(0, (SIMPLE[1] - d) / (SIMPLE[1] - SIMPLE[0])));
         if (d < SIMPLE[1] && !view.sees(x, y + 0.5 * h, z, 0.62 * h, 1e9)) continue;
-        if (first > 0) k.near.add(x, y, z, h, T[o + 4], T[o + 5], 0, first >= 1 ? 1 : first);
-        if (first < 1 && second > 0) k.mid.add(x, y, z, h, T[o + 4], T[o + 5], 0, first > 0 ? 2 + first : second >= 1 ? 1 : second);
+        if (first > 0) k.near.add(x, y, z, h, T[o + 4], T[o + 5], 0, first >= 1 ? 1 : first, T[o + 7]);
+        if (first < 1 && second > 0) k.mid.add(x, y, z, h, T[o + 4], T[o + 5], 0, first > 0 ? 2 + first : second >= 1 ? 1 : second, T[o + 7]);
         if (second < 1) { id[2 * far] = i; id[2 * far++ + 1] = second > 0 ? 2 + second : 1; }
       }
     }

@@ -48,10 +48,63 @@ class Mesh:
                 self.add([q[m] for m in pick], [t[m] for m in pick], mat, s * axes[k])
 
 
+def from_outline(ring, surface, ground) -> dict | None:
+    """A house from its outline on the map, where there is no model of it: the narrowest rectangle
+    around it with a gable roof along its longer side. Eaves and ridge are as high as the surface
+    model says. ring: (n, 2) in metres; surface, ground: heights at places (x, y)."""
+    p = np.asarray(ring, float)
+    edges = np.diff(np.vstack([p, p[:1]]), axis=0)
+    edges = edges[np.hypot(*edges.T) > 0.3]
+    if len(edges) < 3:
+        return None
+    best = None
+    for a in np.arctan2(edges[:, 1], edges[:, 0]):
+        axes = np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]])
+        q = p @ axes.T
+        size = np.ptp(q, axis=0)
+        if best is None or size.prod() < best[0]:
+            best = size.prod(), axes, q.min(0), q.max(0)
+    area, axes, lo, hi = best
+    if area < 9 or min(hi - lo) < 2:
+        return None
+    if (hi - lo)[0] < (hi - lo)[1]:  # first axis along the ridge
+        axes, lo, hi = axes[::-1], lo[::-1], hi[::-1]
+    u, v = np.meshgrid(np.linspace(0.05, 0.95, 12), np.linspace(0.05, 0.95, 12))
+    inside = (lo + np.stack([u.ravel(), v.ravel()], 1) * (hi - lo)) @ axes
+    top = surface(inside[:, 0], inside[:, 1])
+    top = top[np.isfinite(top)]
+    floor = ground(inside[:, 0], inside[:, 1])
+    if not len(top) or np.median(top) - floor.max() < 1.5:
+        return None  # not there when the surface was measured
+    ridge = np.percentile(top, 90)
+    eaves = np.clip(np.percentile(top, 25), floor.max() + 1.5, ridge - 0.02 * (hi - lo)[1])
+    at = lambda s, t, z: np.array([*((lo + np.array([s, t]) * (hi - lo)) @ axes), z])
+    low = floor.min() - 0.5
+    c = [(0, 0), (1, 0), (1, 1), (0, 1)]
+    walls, roof = [], []
+    for (s0, t0), (s1, t1) in zip(c, c[1:] + c[:1], strict=True):
+        a, b, d, e = at(s0, t0, low), at(s1, t1, low), at(s1, t1, eaves), at(s0, t0, eaves)
+        walls += [[a, b, d], [a, d, e]]
+    for s in (0, 1):
+        walls.append([at(s, 0, eaves), at(s, 1, eaves), at(s, 0.5, ridge)])
+    for t in (0, 1):
+        a, b, d, e = at(0, t, eaves), at(1, t, eaves), at(1, 0.5, ridge), at(0, 0.5, ridge)
+        roof += [[a, b, d], [a, d, e]]
+    return {"kind": "from the map", "tris": np.array(walls + roof),
+            "part": np.array(["wall"] * len(walls) + ["roof"] * len(roof))}  # fmt: skip
+
+
 PLASTER, WOOD, TILES, GLASS, WHITE, SHUTTER, STONE = range(7)
 
 
-def house(mesh: Mesh, one: dict, floor: float, rng):
+def tinted(colour) -> float:
+    """The material of a roof with its colour (0 to 255) in the decimals: 4 bits for red, green
+    and blue each."""
+    r, g, b = (int(np.clip(round(v / 17), 0, 15)) for v in colour)
+    return TILES + (256 * r + 16 * g + b + 0.5) / 4096
+
+
+def house(mesh: Mesh, one: dict, floor: float, rng, roofing: float = TILES):
     tris, part = one["tris"], one["part"]
     walls, roof = tris[part == "wall"], tris[part == "roof"]
     if not len(walls):
@@ -126,7 +179,7 @@ def house(mesh: Mesh, one: dict, floor: float, rng):
         )
         thick = np.array([0, 0, 0.2])
         up = roof + [0, 0, 0.06]
-        mesh.add(up, uv, TILES, m)
+        mesh.add(up, uv, roofing, m)
         mesh.add(up - thick, uv, WOOD, -m)
         q = np.round(up, 2)
         count: dict = {}

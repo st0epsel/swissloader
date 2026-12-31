@@ -18,7 +18,8 @@ API = "https://api.polyhaven.com/files/"
 SOURCE = "Poly Haven (CC0)"
 SURFACES = {  # our name -> texture; colour and normal map
     "grass": "leafy_grass", "forest": "forest_ground_04", "gravel": "gravel_road",
-    "rock": "rock_face_03", "wood": "weathered_brown_planks", "plaster": "white_plaster_02",
+    "rock": "rock_face_03", "cliff": "cliff_side", "scree": "gray_rocks", "soil": "brown_mud_dry",
+    "snow": "snow_02", "wood": "weathered_brown_planks", "plaster": "white_plaster_02",
     "tiles": "clay_roof_tiles_02", "bark": "pine_bark",
 }  # fmt: skip
 MODELS = {"rock": "rock_09", "fern": "fern_02", "shrub": "shrub_03"}
