@@ -168,15 +168,15 @@ def make(store, out, middle, zero: float, near, inner: float, outer: float, grad
     seen = ndimage.binary_dilation(wide, np.ones((3, 3)), iterations=2)[:, 3:-3]
     seen[:2] = True
 
-    # The photo on the same wheel, from three squares.
-    w, h = 4096, 1024
+    # The photo on the same wheel, from four squares.
+    w, h = 4096, 2048
     r = inner * (outer / inner) ** ((np.arange(h) + 0.5) / h)
     t = (np.arange(w) + 0.5) * 2 * np.pi / w
     pe, pn = np.outer(r, np.sin(t)), np.outer(r, np.cos(t))
     water = ndimage.map_coordinates(
         lake, [(pn + middle[1] - n0) / step, (pe + middle[0] - e0) / step], order=1)  # fmt: skip
     colour, done = np.zeros((h, w, 3), np.float32), np.zeros((h, w), bool)
-    for s, scale in ((12_000.0, 5.0), (32_000.0, 10.0), (2.0 * outer, 20.0)):
+    for s, scale in ((6000.0, 2.5), (12_000.0, 5.0), (32_000.0, 10.0), (2.0 * outer, 20.0)):
         a = swisstopo.coarse_photo(store, middle[0] - s / 2, middle[1] - s / 2, s, scale)
         inside = ~done & (np.maximum(abs(pe), abs(pn)) < s / 2)
         at = [(pn[inside] + s / 2) / scale - 0.5, (pe[inside] + s / 2) / scale - 0.5]
@@ -189,10 +189,10 @@ def make(store, out, middle, zero: float, near, inner: float, outer: float, grad
         near_ = ndimage.distance_transform_edt(white, return_distances=False, return_indices=True)
         colour = colour[tuple(near_)]
     Image.fromarray(graded(colour)[::-1].astype(np.uint8)).save(out / "horizon.jpg", quality=88)
-    water = (np.clip(water, 0, 1)[::2, ::2] * 255).astype(np.uint8)
+    water = (np.clip(water, 0, 1)[::4, ::2] * 255).astype(np.uint8)
     (out / "horizon.f32").write_bytes(up.astype("<f4").tobytes())
     (out / "horizon_seen.u8").write_bytes(seen.astype(np.uint8).tobytes())
     (out / "horizon_water.u8").write_bytes(water.tobytes())
     return {"spokes": spokes, "rings": rings, "inner": inner, "outer": outer,
             "heights": "horizon.f32", "seen": "horizon_seen.u8", "photo": "horizon.jpg",
-            "water": {"file": "horizon_water.u8", "width": w // 2, "height": h // 2}}  # fmt: skip
+            "water": {"file": "horizon_water.u8", "width": w // 2, "height": h // 4}}  # fmt: skip

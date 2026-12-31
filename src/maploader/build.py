@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
 
-from . import cover, filters, format, horizon, looks, skies, swisstopo
+from . import beyond, cover, filters, format, horizon, looks, skies, swisstopo
 from .buildings import PLASTER, Mesh, from_outline, house, in_triangles, tinted
 from .filters import blur as _blur
 from .filters import look_up, ramp
@@ -334,6 +334,7 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
     way = _drawn(m, COARSE, lines=_ways(got["cover2"]))
     closure2 = pair(closure)
     photo4 = _picture(got.pop("area")).astype(np.float32)
+    taken4 = photo4.copy()
     shrink = lambda a: _to_corners(a, m, AREA, COARSE)
     photo2 = shrink(photo4)
     roof_photo = photo4
@@ -372,7 +373,11 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
         ramp(np.sqrt(1 + slope2**2), 1.4, 2.0) * (1 - ramp(closure2, 0.3, 0.7)), stone
     )
     need *= ramp(np.sqrt(1 + slope2**2), 1.2, 1.4)
-    photo4 += (_grown(fixed, len(photo4)) - photo4) * _grown(need, len(photo4))[..., None]
+    wide4 = lambda a: _grown(a, len(photo4))
+    walls = filters.own_look(
+        photo4, taken4, wide4(fixed), wide4(stone), wide4(closure2), AREA / len(photo4)
+    )
+    photo4 += (walls - photo4) * wide4(need)[..., None]
     rough_rock = stone * (1 - way) * ~lake * ~pair(built).astype(bool)
     big = big + filters.rougher(big, COARSE, rough_rock, *corner, seed)
     say("kinds: " + ", ".join(f"{n} {100 * (a * ~lake).mean():.0f} %" for n, a in zip(
@@ -513,9 +518,11 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
     clean = _filled(c, bad, ndimage.binary_dilation(path | wet, iterations=4))
     clean[odd] = 0.35 * clean[odd] + 0.65 * np.array([150.0, 146.0, 136.0])
     rock, scree_, soil_, snow_, made_ = (a * ~wet for a in fine_kinds)
-    clean = filters.unstretched(
+    even = filters.unstretched(
         clean, slope, np.clip(rock + scree_, 0, 1) * ~bad, cover_, rock, MASK
     )
+    walls = filters.own_look(sunny, photo, even, rock, cover_, MASK)
+    clean = even + (walls - even) * (rock * ramp(np.sqrt(1 + slope**2), 1.2, 1.6))[..., None]
 
     path_soft = _blur(path.astype(float), 1.5)
     rock = rock * (1 - path_soft)
@@ -569,19 +576,33 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
     drowned = shore[cell(y, COARSE), cell(x, COARSE)] > 0.5
     x, y, tall, inside, fir = (a[~drowned] for a in (x, y, tall, inside, fir))
     ax, ay, xy = x + shift, y + shift, np.stack([x, y], 1)
+    # The foot is where the data have the tree; on steep ground its upright part stands off.
+    in_fine = np.clip(x, 0, size), np.clip(y, 0, size)
+    foot_up = np.where(inside, ground(*in_fine), wide(x, y)) - zero
+    lean = []
+    soft = (_blur(z, 2 / STEP), STEP), (_blur(big, 2 / COARSE), COARSE)
+    for a, b in zip(*(filters.slopes(*v) for v in soft), strict=True):
+        at = [in_fine[1] / STEP, in_fine[0] / STEP], [ay / COARSE, ax / COARSE]
+        a, b = (ndimage.map_coordinates(v, k, order=1, mode="nearest")
+                for v, k in zip((a, b), at, strict=True))  # fmt: skip
+        lean.append(np.where(inside, a, b))
+    tall, stem = filters.on_steep_ground(tall, *lean)
     pick, turn, w = rng.random((3, len(x)))
     kind = np.where(fir, 8, np.where(tall > 13, 0, 4)) + (4 * pick).astype(int)
     usual = np.where(fir, 0.18, np.where(kind < 4, 0.33, 0.42))
     broad = filters.crown_width(xy, tall, usual) * (0.9 + 0.2 * w)
     tone, warm = filters.tones(photo4, ax, ay, AREA / len(photo4), tall, xy)
-    in_fine = np.clip(x, 0, size), np.clip(y, 0, size)
-    stand = np.where(inside, ground(*in_fine), wide(x, y)) - zero
     trunk = np.where((kind > 3) & (kind < 8), 0.023, 0.015) * tall * broad
     crown = usual * tall * broad
-    rows = np.column_stack([x - size / 2, y - size / 2, stand, tall, kind, 2 * np.pi * turn,
+    axis = np.clip(xy - size / 2 - stem[:, :2], -AREA / 2, AREA / 2)
+    rows = np.column_stack([axis, foot_up, tall, kind, 2 * np.pi * turn,
                             broad, trunk, crown, tone, warm])  # fmt: skip
     format.raw(out / "trees.f32", rows)
     tables = {"trees": {"file": "trees.f32", "count": len(rows), "columns": format.TREES}}
+    bent = np.flatnonzero(np.hypot(stem[:, 0], stem[:, 1]) > 0.05)
+    format.raw(out / "stems.f32", np.column_stack([bent, stem[bent]]))
+    tables["stems"] = {"file": "stems.f32", "count": len(bent), "columns": format.STEMS}
+    say(f"{len(bent)} trees grow out of ground steeper than {filters.STEEP:.0f}°")
 
     # Leaves as green as those of the crowns in this photo.
     leaf = {}
@@ -669,6 +690,8 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
     format.raw(out / "course.f32", line)
     near = lambda x, y: float(wide(np.array([x + size / 2]), np.array([y + size / 2]))[0]) - zero
     far = horizon.make(store, out, mid, zero, near, AREA / 2, 40_000.0, graded)
+    tables["beyond"] = beyond.make(store, out, mid, AREA, far, seed)
+    say(f"{tables['beyond']['count']} trees outside the area")
     return format.finish(out, {
         "name": out.name.removeprefix(".").removesuffix(".part"), "title": title, "seed": seed,
         "sources": [f"© {swisstopo.SOURCE}", looks.SOURCE],

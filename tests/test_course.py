@@ -20,6 +20,8 @@ def test_line_goes_straight_through_every_gate(name):
         d = way[i + 1] - way[i - 1 if i else -2]
         off = np.degrees(np.arctan2(d[1], d[0])) - g["heading"]
         assert abs((off + 180) % 360 - 180) < 1
+        climb = np.degrees(np.arctan2(d[2], np.hypot(d[0], d[1])))
+        assert abs(climb - g.get("tilt", 0)) < 1
 
 
 @pytest.mark.parametrize("name, harder", [("meadow", []), ("creux-du-van", ["it falls by"])])

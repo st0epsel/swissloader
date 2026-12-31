@@ -33,10 +33,15 @@ The goal: 60 pictures per second on a laptop, good from 1 m above the grass to t
 
 | Trick | How | State |
 |---|---|---|
+| Rock with a structure | Pictures of rock alone look like a carpet. Beds of two sizes and all heights, joints that are shifted from bed to bed, a dark gap below each edge, and faces that lean up at the top of a bed and down at its foot catch light and shade. Streaks of water, some ochre, plants on ledges where the photo is green. All computed, each size fades when it gets smaller than a few pixels. One layer of pictures less pays for it | done; no measurable cost |
 | One light for all levels | The tree pictures store colour and direction of the surface, not finished light. Mesh and picture then use the same formula | done |
 | Everything from one sky | Picture, sun, light from all sides, haze and reflections come from the same photographed sky ([Poly Haven](https://polyhaven.com)) | done, three skies |
 | Haze | Distance turns things blue-grey, in the colour of the sky at the horizon in that direction; denser in the valley | done |
 | Colour from the photo | Grass and ground take the colour of the aerial photo, so there is no visible border where they end | done |
+| Woods go on outside the area | Beyond its edge there was only a photo on a coarse mesh. Now real single trees stand there out to 5 km from the middle, drawn as pictures. All of them near the edge, then fewer, wider and brighter ones, lower at the end until the photo takes over. The idea is that of [Bruneton and Neyret](https://doi.org/10.1111/j.1467-8659.2012.03016.x): single trees near, a surface with the same mean look far away | done; 34,000 and 91,000 trees in the two landscapes |
+| One range of depths for everything outside | The horizon and its trees share the last thin part of the depth range, on a logarithmic scale. So hills out there hide the trees behind them, and nothing covers the area | done |
+| Meadows from afar | Blades end after 60 m, and the photo alone is flat. Added: the photo's own contrast, stronger; bumps and lighter, drier and lusher patches of 4.5 to 170 m. Each size fades when it gets smaller than a few pixels, so nothing swims or flickers. [Noise in place of tiles](https://wiki.flightgear.org/Procedural_Texturing) doesn't repeat | done |
+| Light on blades | Seen from the side a meadow is brighter (tips), from above darker (shade between blades), and against the sun it glows | done, by eye |
 
 ## No flicker
 
@@ -56,6 +61,7 @@ The goal: 60 pictures per second on a laptop, good from 1 m above the grass to t
 | Same input, same result | Everything random comes from the seed | done |
 | Effort where one flies | Full detail near the course, less beside it | step 3 |
 | Nothing impossible | No tree in a house, no grass on a road, no fir in water: checked after placing | in part; step 3 |
+| Trees on steep ground | Above 50° the stem leaves the ground at a right angle and turns upwards on a curve (Bézier). The steeper, the lower the tree: from 45° on, down to 40 % of its height at 78°. Conifers begin their crown higher there | done, in all levels and shadows |
 
 ## Learn from the data ([filters.py](../src/maploader/filters.py))
 
@@ -69,6 +75,7 @@ Rules for any place; nothing is set by hand for one landscape. Tried on eight pl
 | Conifer or not | The forest inventory knows the share in an area. Which tree it is follows from colour and shape, learnt for each landscape; the share stays | done, weak: colour and shape explain 8 to 42 % of the inventory |
 | Colour of each tree | From the photo at its crown | done |
 | Kind of bare ground | Colour, slope and drawn rock give rock, scree, soil and snow | done |
-| Stretched rock | Where a slope stretches the photo or trees hide the rock, the colour comes from well-seen rock around, from near to far. Close up, textures are laid on from three sides | done; grass on steep ground can still look stretched |
+| Hue of steep rock | A wall is only a few pixels wide in the photo, but these show its bands, ochre and plants. They are divided by the brightness of the wall around them and balanced so that well-lit rock is grey; green counts only where it is clearly a plant. In deep shade and under trees the rock around counts | done |
+| Stretched rock | Where trees or deep shade hide steep rock, the colour comes from well-seen rock around, from near to far. Close up, textures are laid on from three sides | done; grass on steep ground can still look stretched |
 | Rougher rock | Terrain is smoother than rock. Its own roughness is measured from wave to wave and continued to smaller ones | done, two steps |
 | Pieces of terrain by error | A piece is drawn coarser when nobody can see the difference | done |

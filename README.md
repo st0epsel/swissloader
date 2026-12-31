@@ -27,10 +27,10 @@ Map files in `courses/`, each in one landscape. They are proofs of concept, to t
 
 | Course | Landscape | |
 |---|---|---|
-| `meadow` | `buergenstock` | around the valley meadow and the village; keeps all limits of the coast except for trees |
-| `creux-du-van` | `creux-du-van` | drops over the rim into the rock bowl and climbs out again; falls by 17° there, more than the coast's 9° |
+| `meadow` | `buergenstock` | around the valley meadow and the village; keeps all limits of the coast |
+| `creux-du-van` | `creux-du-van` | drops over the rim into the rock bowl and climbs out again; falls by 13° there, more than the coast's 9° |
 
-Since format 2 there are more trees, from the surface model. Some stand nearer to both lines than on the coast; at Creux du Van one crown reaches into the line. The gates aren't moved yet, so `maploader course` and its test complain.
+Their gates have a `tilt`: the degrees by which the way through climbs or falls. The line then goes up and down in one sweep and has no level piece in every gate.
 
 The second landscape is made with
 
@@ -42,7 +42,7 @@ uv run maploader piece creux-du-van --at 2545450,1198100 --sun 108,45
 
 | | |
 |---|---|
-| `src/maploader/` | `swisstopo.py`, `cover.py`, `looks.py`: downloads. `build.py`, `buildings.py`, `horizon.py`, `skies.py`: make the landscape. `filters.py`: finds out from height and photo what the ground is and what grows there. `format.py`: writes and checks it |
+| `src/maploader/` | `swisstopo.py`, `cover.py`, `looks.py`: downloads. `build.py`, `buildings.py`, `horizon.py`, `skies.py`: make the landscape. `filters.py`: finds out from height and photo what the ground is and what grows there. `beyond.py`: trees outside the area. `format.py`: writes and checks it |
 | `viewer/landscape/` | draws a landscape; only needs three.js. AircraftSim uses a copy |
 | `viewer/` | the preview |
 | `courses/` | courses as map files |

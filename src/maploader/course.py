@@ -33,14 +33,20 @@ def load(path: Path) -> dict:
     return course
 
 
+def way(gate: dict) -> np.ndarray:
+    """The direction in which a gate is flown through: north, east, up."""
+    turn, rise = math.radians(gate["heading"]), math.radians(gate.get("tilt", 0.0))
+    flat = math.cos(rise)
+    return np.array([flat * math.cos(turn), flat * math.sin(turn), math.sin(rise)])
+
+
 def line(gates: list[dict], step=1.0) -> np.ndarray:
     """North, east, up about every ``step`` metres on the closed loop. The same curve as
     ``course_line`` in the simulator's sim/race.py."""
     pieces = []
     for a, b in zip(gates, [*gates[1:], gates[0]], strict=True):
         p0, p1 = np.array(a["at"], float), np.array(b["at"], float)
-        turn = [math.radians(g["heading"]) for g in (a, b)]
-        d0, d1 = (np.array([math.cos(t), math.sin(t), 0.0]) for t in turn)
+        d0, d1 = way(a), way(b)
         chord = p1 - p0
         c = np.linalg.norm(chord)
         half = float(np.mean(np.arccos(np.clip([d0 @ chord / c, d1 @ chord / c], -1, 1))))

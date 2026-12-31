@@ -63,14 +63,14 @@ export class Landscape {
       ...["wood", "plaster", "tiles", "bark"].map((k) => picture(`${k}.jpg`, { tile: true }).then((t) => { tex[k] = t; })), ...["wood", "tiles"].map((k) => picture(`${k}_n.jpg`, { tile: true, colour: false }).then((t) => { tex[`${k}_n`] = t; })),
       ...["leaves", "fir"].map((k) => cutout(`${k}.png`, true).then((t) => { tex[k] = t; })),
       ...Object.entries(info.models).flatMap(([k, m]) => [cutout(m.picture, false).then((t) => { tex[`m_${k}`] = t; }), file(m.file).then((r) => r.arrayBuffer()).then((b) => { d[`m_${k}`] = b; })]),
-      ...Object.entries({ ...info.tables, ...info.meshes }).map(([k, t]) => floats(t.file).then((a) => { d[k] = up(a, t.columns.length, 2); })), info.course ? floats(info.course.file).then((a) => { this.course = up(a, 3, 2); }) : null,
+      ...Object.entries({ ...info.tables, ...info.meshes }).map(([k, t]) => floats(t.file).then((a) => { const c = t.columns.indexOf("up"); d[k] = c < 0 ? a : up(a, t.columns.length, c); })), info.course ? floats(info.course.file).then((a) => { this.course = up(a, 3, 2); }) : null,
       ...(H ? [floats(H.heights).then((a) => { d.horizon = up(a); }), bytes(H.seen).then((a) => { d.horizonSeen = a; }), picture(H.photo).then((t) => { t.wrapS = THREE.RepeatWrapping; tex.horizon = t; }), (H.water ? bytes(H.water.file).then((a) => grey(a, H.water.width, H.water.height)) : Promise.resolve(grey(new Uint8Array(4), 2, 2))).then((t) => { t.wrapS = THREE.RepeatWrapping; tex.horizonWater = t; })] : []),
     ]);
     const look = new Float32Array(side * side).fill(-1); T.list.forEach((t, i) => { look[t.at[1] * side + t.at[0]] = i; }); tex.lookup = new THREE.DataTexture(look, side, side, THREE.RedFormat, THREE.FloatType); tex.lookup.needsUpdate = true;
     this.d = d; this.tex = tex; this.nT = nT; this.look = look; this.side = side;
     this.sky = new Sky(info.skies, image, Math.min(skyPixels, renderer.capabilities.maxTextureSize)); await this.sky.use(sky);
     let low = 1e9, high = -1e9; for (const h of d.area) { if (h < low) low = h; if (h > high) high = h; }
-    this.view = new View(info.size, info.area.step, d.area); this.terrain = buildTerrain(info, d, tex); this.trees = buildTrees(info, d.trees, tex, renderer); this.plants = buildPlants(info, d, tex); this.shadows = new Shadows(renderer, info.size, low, high, shadowPixels);
+    this.view = new View(info.size, info.area.step, d.area); this.terrain = buildTerrain(info, d, tex); this.trees = buildTrees(info, d, tex, renderer); this.plants = buildPlants(info, d, tex); this.shadows = new Shadows(renderer, info.size, low, high, shadowPixels);
     this.group = new THREE.Group(); this.houses = Object.keys(info.meshes).map((k) => buildHouses(d[k], tex)); this.group.add(this.terrain.group, this.trees.group, this.plants.group, ...this.houses, this.sky.mesh); if (H) this.group.add((this.horizon = buildHorizon(info, d, tex)).group);
     const plain = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), copy = (m) => { const c = new THREE.Mesh(m.geometry, plain); c.frustumCulled = false; return c; };
     this.shadows.near.add(this.trees.shade, this.plants.shade, ...this.houses.map(copy)); this.shadows.far.add(this.trees.discs, ...this.houses.map(copy)); this.shadows.whole();
