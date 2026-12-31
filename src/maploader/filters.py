@@ -262,6 +262,48 @@ def unstretched(photo, slope, bare, canopy, rock, step) -> np.ndarray:
                   [m / step for m in (6, 20, 60, 200)], last)  # fmt: skip
 
 
+def own_look(photo, raw, base, rock, canopy, step) -> np.ndarray:
+    """Steep rock with the hue and the bands that the photo shows of itself. ``photo``: without sun
+    and shade; ``raw``: as it was taken; ``base``: the even colour of `unstretched`. Its brightness
+    counts only against its surroundings on the wall, so that light that is left in it doesn't.
+    In deep shade and under trees a photo says nothing about rock: there the base stays."""
+    lin = lambda a: (np.asarray(a, np.float32) / 255) ** 2.2
+    own, even = lin(photo), lin(base)
+    own = np.dstack([blur(v, 0.6 / step) for v in np.moveaxis(own, 2, 0)])
+    lum, dark = np.maximum(own @ LUM, 1e-3), lin(raw) @ LUM
+    sure = ramp(rock, 0.3, 0.8) * (1 - ramp(canopy, 0.35, 0.8)) * ramp(dark, 0.012, 0.05)
+    weight = sure + 1e-3 * ramp(rock, 0.3, 0.8) + 1e-6
+    around = lambda a, r: blur(a * weight, r / step) / np.maximum(blur(weight, r / step), 1e-7)
+    log = np.log(lum)
+    wall = around(log, 25)  # mean brightness of the wall here
+    level = np.log(np.maximum(even @ LUM, 1e-3))
+    # The base comes from rock that isn't steep, often fresh scree: the wall itself is darker.
+    known = np.clip(blur(sure, 25 / step) * 4, 0, 1)
+    level = level + known * np.clip(0.65 * (wall - level), -0.8, 0.1)
+    bands = sure * np.clip(0.85 * (log - wall), -1.1, 0.6)
+    hue = own / lum[..., None]
+    # Light of the sky and the camera tint it: well-lit rock as a whole has to be as grey as rock.
+    lit = (sure > 0.6) & (dark > 0.08)
+    if lit.sum() > 200:
+        usual = lin(ROCK) / (lin(ROCK) @ LUM)
+        hue = hue * usual / np.median(hue[lit], axis=0)
+    # Rock is never green. A little of it is a tint and goes, much of it are plants and stays there.
+    grey_green = np.maximum(hue[..., 0], hue[..., 2])
+    plants = ramp(hue[..., 1] / np.maximum(grey_green, 0.1), 1.18, 1.5)
+    hue[..., 1] = np.minimum(hue[..., 1], grey_green + plants * (hue[..., 1] - grey_green))
+    hue /= np.maximum(hue @ LUM, 0.1)[..., None]
+    hue = np.clip(1 + 1.2 * (hue - 1), 0.3, 2.0)  # haze between ground and aircraft greys it
+    grey = even / np.maximum(even @ LUM, 1e-3)[..., None]
+    weight = weight * (1 - plants)
+    near = np.dstack([around(v, 8) for v in np.moveaxis(hue, 2, 0)])
+    fine = np.dstack([around(v, 1.5) for v in np.moveaxis(hue, 2, 0)])  # colour noise goes
+    hue = fine + plants[..., None] * (hue - fine)
+    hue = grey + known[..., None] * (near - grey) + sure[..., None] * (hue - near)
+    return (
+        np.clip(hue * np.exp(level + bands)[..., None], 0, 1).astype(np.float32) ** (1 / 2.2) * 255
+    )
+
+
 # ------------------------------------------------------------------------------------- canopy
 def closed(high, step) -> np.ndarray:
     """Share of the sky hidden by trees, from the height of what stands on the ground."""
@@ -331,6 +373,22 @@ def crown_width(xy, height, usual):
     d, _ = cKDTree(xy).query(xy, k=5)
     room = 0.62 * d[:, 1:].mean(1)
     return np.clip(room / np.maximum(usual * height, 0.5), 0.72, 1.3)
+
+
+STEEP = 50.0  # [degrees] steeper than this, a stem leaves the ground at a right angle
+
+
+def on_steep_ground(height, north, east):
+    """How trees grow where the ground rises by ``north`` and ``east`` per metre: their height,
+    and for each the way from its upright part to its foot (east, north) with the height ``rise``
+    by which a line at a right angle to the ground climbs on this way [m]. All 0 up to 50 degrees.
+    Wind, snow and little soil keep trees on steep ground small."""
+    lean = np.hypot(north, east)
+    angle = np.degrees(np.arctan(lean))
+    height = height * (1 - 0.6 * ramp(angle, 45, 78))
+    way = ramp(angle, STEEP, 62) * np.clip(0.2 * height, 0.5, 3.0)
+    unit = way / np.maximum(lean, 1e-6)  # uphill: there is the foot
+    return height, np.column_stack([east * unit, north * unit, unit])
 
 
 def leaf_tint(tint: str, texture, crowns_, strength=0.6) -> str:

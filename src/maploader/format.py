@@ -15,8 +15,10 @@ FIELDS = {
     "revision", "files",
 }  # fmt: skip
 TREES = ("east", "north", "up", "height", "kind", "turn", "wide", "trunk", "crown", "tone", "warm")
+STEMS = ("tree", "east", "north", "rise")
 THINGS = ("east", "north", "up", "size", "turn", "tilt")
 CORNERS = ("east", "north", "up", "nx", "ny", "nz", "u", "v", "material")
+COLUMNS = {"trees": TREES, "beyond": TREES, "stems": STEMS}  # all other tables: THINGS
 
 
 def raw(path: Path, a, kind="<f4"):
@@ -121,16 +123,19 @@ def check(folder: Path) -> list[str]:
         there(f"{name}_n.jpg", "textures")
     for name, t in [*info["tables"].items(), *info["meshes"].items()]:
         a = numbers(t["file"], t["count"] * len(t["columns"]), name)
-        want = CORNERS if name in info["meshes"] else TREES if name == "trees" else THINGS
+        want = CORNERS if name in info["meshes"] else COLUMNS.get(name, THINGS)
         if tuple(t["columns"]) != want:
             bad.append(f"{name}: the columns have to be {' '.join(want)}")
-        elif a is not None and name == "trees" and len(a):
+        elif a is not None and name == "stems" and len(a):
+            if a[::4].min() < 0 or a[::4].max() >= info["tables"]["trees"]["count"]:
+                bad.append("stems: a tree that doesn't exist")
+        elif a is not None and name in ("trees", "beyond") and len(a):
             a = a.reshape(-1, len(TREES))
             if a[:, 4].min() < 0 or a[:, 4].max() >= len(info["tree_kinds"]):
-                bad.append("trees: a kind that doesn't exist")
+                bad.append(f"{name}: a kind that doesn't exist")
             if a[:, [3, 6, 7, 8, 9]].min() <= 0:
-                bad.append("trees: sizes have to be larger than 0")
-            if abs(a[:, :2]).max() > size / 2:
+                bad.append(f"{name}: sizes have to be larger than 0")
+            if name == "trees" and abs(a[:, :2]).max() > size / 2:
                 bad.append("trees: some stand outside the area")
     for name, m in info["models"].items():
         if m["file"] not in files or files[m["file"]] != 32 * m["vertices"] + 4 * m["indices"]:

@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { FAR, Landscape, NEAR } from "./landscape/index.js";
 import { LEVELS } from "./landscape/trees.js";
+import { buildGates, courseLine } from "./gates.js";
 
 const query = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
@@ -13,12 +14,13 @@ document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(75, 1, NEAR, FAR);
 
 const state = { fly: !query.has("free"), height: +(query.get("height") || 2), speed: +(query.get("speed") || 20), at: +(query.get("at") || 0), detail: query.get("detail") !== "0", auto: query.get("auto") !== "0", keys: new Set(), yaw: 0, pitch: 0, frames: [], measure: null, result: "" };
-let land, ground, curve, length = 1;
+let land, ground, curve, length = 1, course = null, gates = null; // course: with gates, else the line of the landscape is flown near the ground
 
 async function load() {
   land = await Landscape.load(renderer, (name) => fetch(`/data/${name}`), { sky: query.get("sky"), skyPixels: +(query.get("skypixels") || 8192), shadowPixels: +(query.get("shadow") || 4096) });
   ground = (x, z) => land.ground(x, z); land.view.on = query.get("skyline") !== "0"; scene.add(land.group);
   const pts = [], c = land.course || [0, 0, 0, 100, 0, 0, 0, 100, 0]; for (let i = 0; i < c.length; i += land.course ? 3 * 6 : 3) pts.push(new THREE.Vector3(c[i], 0, -c[i + 1]));
+  const found = await fetch("/course.json"); if (found.ok) { course = await found.json(); pts.splice(0, pts.length, ...courseLine(course.gates, 6)); scene.add(gates = buildGates(course)); state.speed = +(query.get("speed") || 25); }
   if (pts[0].distanceTo(pts.at(-1)) < 4) pts.pop();
   curve = new THREE.CatmullRomCurve3(pts, true); curve.arcLengthDivisions = 1000; length = curve.getLength();
   $("source").textContent = land.info.sources.join(" · "); detail(state.detail); place(0);
@@ -31,6 +33,12 @@ function place(dt) {
   if (state.fly) {
     state.at = (state.at + state.speed * dt / length) % 1;
     curve.getPointAt(state.at, eye); curve.getPointAt((state.at + 14 / length) % 1, look);
+    if (course) {
+      camera.position.copy(eye); camera.up.set(0, 1, 0); camera.lookAt(look);
+      const a = curve.getTangentAt(state.at), b = curve.getTangentAt((state.at + 12 / length) % 1), turn = Math.atan2(a.x * b.z - a.z * b.x, a.x * b.x + a.z * b.z) / 12;
+      const e = new THREE.Euler().setFromQuaternion(camera.quaternion, "YXZ"); state.yaw = e.y; state.pitch = e.x;
+      camera.rotateZ(-Math.atan(turn * state.speed ** 2 / 9.81)); return; // banked as in a level turn
+    }
     // Height over the highest ground just ahead, like a pilot who looks forward.
     let low = -1e9, there = ground(look.x, look.z);
     for (let s = 0; s <= 8; s += 2) { const p = curve.getPointAt((state.at + s / length) % 1); low = Math.max(low, ground(p.x, p.z) - 0.12 * s); }
@@ -58,6 +66,7 @@ addEventListener("keydown", (e) => {
   else if (key === "k") { const l = land.info.skies; land.setSky(l[(l.indexOf(land.sky.now) + 1) % l.length].name); }
   else if (key === "r") { state.auto = !state.auto; if (!state.auto) { sharp = SHARP; renderer.setPixelRatio(sharp); } }
   else if (key === "m") { state.fly = true; state.measure = { left: length / state.speed, list: [] }; state.result = ""; }
+  else if (key === "g" && gates) gates.visible = !gates.visible;
   else if (key === "h") for (const id of ["info", "keys"]) $(id).hidden = !$(id).hidden;
   else if (key === "ArrowUp") state.height = Math.min(60, state.height * 1.25);
   else if (key === "ArrowDown") state.height = Math.max(0.6, state.height / 1.25);
@@ -105,7 +114,7 @@ function frame(now) {
   }
   if (now - shown > 250 && state.frames.length > 5) {
     shown = now; const f = state.frames, r = renderer.info.render, mean = f.reduce((a, b) => a + b, 0) / f.length;
-    $("info").textContent = `${(1000 / mean).toFixed(0)} frames per second (95 % below ${middle(f, 0.95).toFixed(1)} ms)\n${renderer.domElement.width} × ${renderer.domElement.height}, ${(r.triangles / 1e6).toFixed(1)} million triangles, ${r.calls} draw calls\nsharpness ${(100 * sharp / SHARP).toFixed(0)} %${state.auto ? " (automatic)" : ""}, ${card}\n${state.height.toFixed(1)} m high, ${state.speed.toFixed(0)} m/s, ${land.sky.now.title.toLowerCase()}, detail ${state.detail ? "on" : "off"}, ${state.work.toFixed(1)} ms preparation${state.measure ? "\nmeasuring …" : ""}${state.result}`;
+    $("info").textContent = `${(1000 / mean).toFixed(0)} frames per second (95 % below ${middle(f, 0.95).toFixed(1)} ms)\n${renderer.domElement.width} × ${renderer.domElement.height}, ${(r.triangles / 1e6).toFixed(1)} million triangles, ${r.calls} draw calls\nsharpness ${(100 * sharp / SHARP).toFixed(0)} %${state.auto ? " (automatic)" : ""}, ${card}\n${course ? `${course.title}: ` : ""}${(course ? camera.position.y - ground(camera.position.x, camera.position.z) : state.height).toFixed(course ? 0 : 1)} m high, ${state.speed.toFixed(0)} m/s, ${land.sky.now.title.toLowerCase()}, detail ${state.detail ? "on" : "off"}, ${state.work.toFixed(1)} ms preparation${state.measure ? "\nmeasuring …" : ""}${state.result}`;
   }
   if (!query.has("still")) requestAnimationFrame(frame);
 }
