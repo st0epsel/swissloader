@@ -1,7 +1,7 @@
 // Draws a landscape (docs/format.md). Only needs three.js:
 //   const land = await Landscape.load(renderer, (name) => fetch(`/data/${name}`));
 //   scene.add(land.group);  land.update(camera, dt);  renderer.render(scene, camera);
-// Camera: near 0.15, far 60000. Heights: land.ground(x, z).
+// Camera: near 0.15, far 60000. Heights: land.ground(x, z). At the end: land.dispose().
 import * as THREE from "three";
 import { U } from "./common.js";
 import { buildHouses } from "./houses.js";
@@ -13,15 +13,17 @@ import { buildTrees } from "./trees.js";
 import { View } from "./view.js";
 
 export const FORMAT = 1, NEAR = 0.15, FAR = 60000;
+const FOG = U.uFog.value.toArray();
 
 export class Landscape {
-  // get(name): a Response. options: sky (name), skyPixels, shadowPixels
+  // get(name): a Response. options: sky (name), skyPixels, shadowPixels, lift (everything is drawn so many metres higher)
   static async load(renderer, get, options = {}) { const l = new Landscape(); await l.#load(renderer, get, options); return l; }
 
-  async #load(renderer, get, { sky, skyPixels = 8192, shadowPixels = 4096 }) {
+  async #load(renderer, get, { sky, skyPixels = 8192, shadowPixels = 4096, lift = 0 }) {
+    const up = (a, of = 1, at = 0) => { if (lift) for (let i = at; i < a.length; i += of) a[i] += lift; return a; }; U.uFog.value.set(FOG[0] * Math.exp(lift / FOG[1]), FOG[1]);
     const file = async (name) => { const r = await get(name); if (!r.ok) throw new Error(`${name}: ${r.status}`); return r; }, bytes = async (name) => new Uint8Array(await (await file(name)).arrayBuffer()), floats = async (name) => new Float32Array(await (await file(name)).arrayBuffer());
     const image = async (name) => createImageBitmap(await (await file(name)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
-    const info = this.info = await (await file("landscape.json")).json(); if (info.format !== FORMAT) throw new Error(`This landscape has the format ${info.format}, needed is ${FORMAT}`);
+    const info = this.info = await (await file("landscape.json")).json(); info.lift = lift; if (info.format !== FORMAT) throw new Error(`This landscape has the format ${info.format}, needed is ${FORMAT}`);
     const T = info.tiles, N = T.list.length, side = Math.round(info.size / T.size), aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy()), d = {}, tex = {};
     info.nArea = Math.round(info.size / info.area.step) + 1; info.nKinds = Math.round(T.size / T.ground_step) + 1; const nT = Math.round(T.size / T.step) + 1;
     const smooth = (t, mips = true) => { t.magFilter = THREE.LinearFilter; t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.generateMipmaps = mips; t.anisotropy = mips ? aniso : 1; t.needsUpdate = true; return t; };
@@ -40,19 +42,19 @@ export class Landscape {
     const layers = async (names, n, k) => { const out = new Uint8Array(k * n * n * names.length); await Promise.all(names.map(async (v, i) => out.set(await bytes(v), k * n * n * i))); return smooth(new THREE.DataArrayTexture(out, n, n, names.length)); };
     const grey = (a, w, h) => smooth(Object.assign(new THREE.DataTexture(a, w, h, THREE.RedFormat), { unpackAlignment: 1 })), names = ["grass", "gravel", "forest", "rock"], H = info.horizon;
     await Promise.all([
-      floats(info.area.heights).then((a) => { d.area = a; }), bytes(info.area.ground).then((a) => { tex.areaKinds = smooth(new THREE.DataTexture(a, info.nArea, info.nArea)); }), picture(info.area.photo).then((t) => { tex.area = t; }),
+      floats(info.area.heights).then((a) => { d.area = up(a); }), bytes(info.area.ground).then((a) => { tex.areaKinds = smooth(new THREE.DataTexture(a, info.nArea, info.nArea)); }), picture(info.area.photo).then((t) => { tex.area = t; }),
       (info.area.water ? bytes(info.area.water) : Promise.resolve(new Uint8Array(info.nArea ** 2))).then((a) => { tex.areaWater = grey(a, info.nArea, info.nArea); }),
-      Promise.all(T.list.map((t) => floats(t.heights))).then((a) => { d.tiles = a; const all = new Float32Array(nT * nT * N); a.forEach((v, i) => all.set(v, nT * nT * i)); tex.tileHeights = new THREE.DataArrayTexture(all, nT, nT, N); Object.assign(tex.tileHeights, { format: THREE.RedFormat, type: THREE.FloatType, needsUpdate: true }); }),
+      Promise.all(T.list.map((t) => floats(t.heights).then((a) => up(a)))).then((a) => { d.tiles = a; const all = new Float32Array(nT * nT * N); a.forEach((v, i) => all.set(v, nT * nT * i)); tex.tileHeights = new THREE.DataArrayTexture(all, nT, nT, N); Object.assign(tex.tileHeights, { format: THREE.RedFormat, type: THREE.FloatType, needsUpdate: true }); }),
       layers(T.list.map((t) => t.ground), info.nKinds, 4).then((t) => { tex.tileKinds = t; }), stack(T.list.map((t) => t.photo), true).then((t) => { tex.tilePhoto = t; }),
       stack(names.map((k) => `${k}.jpg`), true).then((t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; tex.surfaces = t; }), stack(names.map((k) => `${k}_n.jpg`), false).then((t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; tex.bumps = t; }),
       ...["wood", "plaster", "tiles", "bark"].map((k) => picture(`${k}.jpg`, { tile: true }).then((t) => { tex[k] = t; })), ...["wood", "tiles"].map((k) => picture(`${k}_n.jpg`, { tile: true, colour: false }).then((t) => { tex[`${k}_n`] = t; })),
       ...["leaves", "fir"].map((k) => cutout(`${k}.png`, true).then((t) => { tex[k] = t; })),
       ...Object.entries(info.models).flatMap(([k, m]) => [cutout(m.picture, false).then((t) => { tex[`m_${k}`] = t; }), file(m.file).then((r) => r.arrayBuffer()).then((b) => { d[`m_${k}`] = b; })]),
-      ...Object.entries({ ...info.tables, ...info.meshes }).map(([k, t]) => floats(t.file).then((a) => { d[k] = a; })), info.course ? floats(info.course.file).then((a) => { this.course = a; }) : null,
-      ...(H ? [floats(H.heights).then((a) => { d.horizon = a; }), bytes(H.seen).then((a) => { d.horizonSeen = a; }), picture(H.photo).then((t) => { t.wrapS = THREE.RepeatWrapping; tex.horizon = t; }), (H.water ? bytes(H.water.file).then((a) => grey(a, H.water.width, H.water.height)) : Promise.resolve(grey(new Uint8Array(4), 2, 2))).then((t) => { t.wrapS = THREE.RepeatWrapping; tex.horizonWater = t; })] : []),
+      ...Object.entries({ ...info.tables, ...info.meshes }).map(([k, t]) => floats(t.file).then((a) => { d[k] = up(a, t.columns.length, 2); })), info.course ? floats(info.course.file).then((a) => { this.course = up(a, 3, 2); }) : null,
+      ...(H ? [floats(H.heights).then((a) => { d.horizon = up(a); }), bytes(H.seen).then((a) => { d.horizonSeen = a; }), picture(H.photo).then((t) => { t.wrapS = THREE.RepeatWrapping; tex.horizon = t; }), (H.water ? bytes(H.water.file).then((a) => grey(a, H.water.width, H.water.height)) : Promise.resolve(grey(new Uint8Array(4), 2, 2))).then((t) => { t.wrapS = THREE.RepeatWrapping; tex.horizonWater = t; })] : []),
     ]);
     const look = new Float32Array(side * side).fill(-1); T.list.forEach((t, i) => { look[t.at[1] * side + t.at[0]] = i; }); tex.lookup = new THREE.DataTexture(look, side, side, THREE.RedFormat, THREE.FloatType); tex.lookup.needsUpdate = true;
-    this.d = d; this.nT = nT; this.look = look; this.side = side;
+    this.d = d; this.tex = tex; this.nT = nT; this.look = look; this.side = side;
     this.sky = new Sky(info.skies, image, Math.min(skyPixels, renderer.capabilities.maxTextureSize)); await this.sky.use(sky);
     let low = 1e9, high = -1e9; for (const h of d.area) { if (h < low) low = h; if (h > high) high = h; }
     this.view = new View(info.size, info.area.step, d.area); this.terrain = buildTerrain(info, d, tex); this.trees = buildTrees(info, d.trees, tex, renderer); this.plants = buildPlants(info, d, tex); this.shadows = new Shadows(renderer, info.size, low, high, shadowPixels);
@@ -67,6 +69,11 @@ export class Landscape {
     return (h[a * n + b] * (1 - q) + h[a * n + b + 1] * q) * (1 - p) + (h[(a + 1) * n + b] * (1 - q) + h[(a + 1) * n + b + 1] * q) * p;
   }
   async setSky(name) { await this.sky.use(name); this.shadows.whole(); }
+  dispose() { // frees the memory of the graphics card
+    const own = new Set(Object.values(this.tex)), free = (o) => { o.geometry?.dispose(); for (const m of [o.material || []].flat()) { for (const [k, u] of Object.entries(m.uniforms || {})) if (!(k in U) && u.value?.isTexture) own.add(u.value); m.dispose(); } };
+    for (const g of [this.group, this.shadows.near, this.shadows.far]) g.traverse(free);
+    for (const t of own) t.dispose(); for (const t of [this.shadows.a, this.shadows.b]) { t.depthTexture.dispose(); t.dispose(); } U.uMirror.value?.dispose(); U.uClouds.value?.dispose();
+  }
   setDetail(on) { U.uDetail.value = on ? 1 : 0; this.plants.group.visible = on; }
 
   update(camera, dt) { // before each picture

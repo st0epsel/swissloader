@@ -124,14 +124,26 @@ def terrain(store: Store, east, north, size, step: float) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------- houses
-def houses(store: Store, east: float, north: float) -> list[dict]:
-    """All buildings of the map sheet at this place: triangles (n, 3, 3) in LV95 and heights
-    above sea, one part ("roof", "wall") and colour per triangle."""
-    files = assets(store, "swissbuildings3d_3_0", east, north)
-    names = [k for k in files if k.endswith(".citygml.zip")]
-    if not names:
+def houses(store: Store, east: float, north: float, size: float = 0.0) -> list[dict]:
+    """All buildings of the map sheets that a square around this place touches: triangles
+    (n, 3, 3) in LV95 and heights above sea, one part ("roof", "wall") and colour per triangle."""
+    half, sheets = size / 2, []
+    for e, n in ((0, 0), (-half, -half), (half, -half), (-half, half), (half, half)):
+        files = assets(store, "swissbuildings3d_3_0", east + e, north + n)
+        names = [k for k in files if k.endswith(".citygml.zip")]
+        if names and files[names[-1]] not in sheets:
+            sheets.append(files[names[-1]])
+    if not sheets:
         raise ValueError("no houses in CityGML here")
-    text = unzip(store.get(files[names[-1]])).decode("utf-8")
+    found = {}  # a house on the edge of two sheets is in both
+    for url in sheets:
+        for name, h in _sheet(store, url):
+            found.setdefault(name, h)
+    return list(found.values())
+
+
+def _sheet(store: Store, url: str) -> list[tuple[str, dict]]:
+    text = unzip(store.get(url)).decode("utf-8")
     colours = {}
     for m in re.finditer(r"<app:X3DMaterial.*?</app:X3DMaterial>", text, re.S):
         c = re.search(r"diffuseColor>([^<]+)<", m[0])
@@ -153,8 +165,10 @@ def houses(store: Store, east: float, north: float) -> list[dict]:
                 rgbs += [colours.get(p[1], [0.8, 0.8, 0.8])] * len(fan)
         if tris:
             kind = re.search(r'name="OBJEKTART">\s*<gen:value>([^<]+)<', block)
-            out.append({"kind": kind[1] if kind else "", "tris": np.array(tris),
-                        "part": np.array(parts), "rgb": np.array(rgbs)})  # fmt: skip
+            name = re.match(r'gml:id="([^"]+)"', block)
+            out.append((name[1] if name else f"{url} {len(out)}", {
+                "kind": kind[1] if kind else "", "tris": np.array(tris),
+                "part": np.array(parts), "rgb": np.array(rgbs)}))  # fmt: skip
     return out
 
 

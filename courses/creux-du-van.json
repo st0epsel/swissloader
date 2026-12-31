@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "title": "Creux du Van",
+  "description": "Two laps: over the pasture behind the rim, a drop over the edge into the rock bowl, along its wall and out again over the south side.",
+  "landscape": "creux-du-van",
+  "runway": false,
+  "trees": false,
+  "made_for": ["aerosonde", "flying_wing", "ultra_stick", "racing_wing", "pylon_racer", "quad_x250", "quad_x250_acro", "quad_x250_angle"],
+  "gate_size": [9, 6],
+  "laps": 2,
+
+  "gates": [
+    {"at": [-285.2, 358.0, 139.5], "heading": 283.7},
+    {"at": [-233.9, 169.2, 138.8], "heading": 270.2},
+    {"at": [-151.6, -32.5, 154.0], "heading": 328.4},
+    {"at": [-8.4, -122.1, 136.1], "heading": 311.1},
+    {"at": [118.7, -221.2, 140.1], "heading": 312.3},
+    {"at": [264.1, -289.1, 136.2], "heading": 3.6},
+    {"at": [453.4, -314.5, 100.9], "heading": 2.0},
+    {"at": [640.6, -281.3, 85.6], "heading": 1.3},
+    {"at": [792.0, -176.6, 47.9], "heading": 69.5},
+    {"at": [752.5, 9.1, 8.4], "heading": 140.0},
+    {"at": [620.1, 66.0, 22.7], "heading": 164.9},
+    {"at": [399.0, 50.1, 44.9], "heading": 170.4},
+    {"at": [228.1, 116.5, 63.3], "heading": 175.0},
+    {"at": [72.6, 206.5, 81.5], "heading": 130.7},
+    {"at": [19.9, 366.0, 98.9], "heading": 76.7},
+    {"at": [-99.9, 576.6, 124.4], "heading": 158.6},
+    {"at": [-271.7, 506.2, 132.6], "heading": 245.8}
+  ]
+}

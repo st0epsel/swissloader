@@ -30,8 +30,8 @@ The 300 × 300 m test piece at the Bürgenstock looks good, but ran at 24 fps, 1
 | 0 own repository | done, except for moving the folder and the first commit |
 | 1 format | done: [format.md](format.md), checked by `maploader check` and tests |
 | 2 renderer | built; **waiting for the frame rate on a real graphics card** |
-| 3 loader | open. `maploader piece` already makes 3 × 3 km with 500 × 500 m of fine tiles |
-| 4 AircraftSim | open |
+| 3 loader | open. `maploader piece` already makes 3 × 3 km with 500 × 500 m of fine tiles. Two courses as proofs of concept in `courses/`, with gates in the preview |
+| 4 AircraftSim | first version: maps with a `landscape` can be flown, terrain, trees and houses are solid in the game layer. Open: contact with slopes, `look`, `sky` |
 
 Changed while building: the coarse part is one grid and one photo (0.73 m) instead of 140 tiles, with fine tiles on top. Lakes are a mask, because the terrain already contains their surface. The step 2 landscape is 3 × 3 km at once, so that the measured frame rate counts.
 

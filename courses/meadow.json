@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "title": "Meadow",
+  "description": "Two laps around the valley meadow at the Bürgenstock: along the wood edges, past the farms and around the village.",
+  "landscape": "buergenstock",
+  "runway": false,
+  "trees": false,
+  "made_for": ["aerosonde", "flying_wing", "ultra_stick", "racing_wing", "pylon_racer", "quad_x250", "quad_x250_acro", "quad_x250_angle"],
+  "gate_size": [9, 6],
+  "laps": 2,
+
+  "gates": [
+    {"at": [-619.0, 538.1, 105.2], "heading": 87.2},
+    {"at": [-559.7, 674.5, 114.6], "heading": 56.1},
+    {"at": [-445.3, 828.4, 100.7], "heading": 29.5},
+    {"at": [-346.1, 975.1, 97.4], "heading": 72.8},
+    {"at": [-154.3, 1090.3, 106.9], "heading": 353.3},
+    {"at": [-23.7, 1151.6, 95.5], "heading": 59.1},
+    {"at": [101.9, 1327.2, 106.6], "heading": 26.6},
+    {"at": [336.5, 1333.4, 128.6], "heading": 9.9},
+    {"at": [470.0, 1278.3, 142.6], "heading": 303.6},
+    {"at": [414.8, 1076.7, 163.8], "heading": 212.1},
+    {"at": [289.2, 994.6, 174.6], "heading": 221.8},
+    {"at": [118.4, 844.0, 158.5], "heading": 209.7},
+    {"at": [-14.6, 757.7, 166.0], "heading": 222.7},
+    {"at": [-122.4, 661.5, 157.4], "heading": 236.7},
+    {"at": [-270.2, 478.5, 152.0], "heading": 244.5},
+    {"at": [-414.7, 356.6, 133.6], "heading": 184.4},
+    {"at": [-549.0, 403.7, 119.9], "heading": 149.4}
+  ]
+}

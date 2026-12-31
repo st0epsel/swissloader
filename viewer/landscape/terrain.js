@@ -106,6 +106,6 @@ export function buildHorizon(info, d, tex) {
     const box = new THREE.Box3(); for (const k of idx) box.expandByPoint(new THREE.Vector3().fromArray(pos, 3 * k)); g.boundingBox = box; g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
     const m = new THREE.Mesh(g, mat); m.renderOrder = 5; group.add(m);
   }
-  for (let k = 0; k < 32; k++) { let top = 0; for (let j = k * W / 32 - 8; j < k * W / 32 + 8; j++) for (let i = 0; i < R; i++) top = Math.max(top, (at(i, j) + 100) / rad[i]); U.uRidge.value[k] = top / Math.hypot(1, top); }
+  for (let k = 0; k < 32; k++) { let top = 0; for (let j = k * W / 32 - 8; j < k * W / 32 + 8; j++) for (let i = 0; i < R; i++) top = Math.max(top, (at(i, j) - (info.lift || 0) + 100) / rad[i]); U.uRidge.value[k] = top / Math.hypot(1, top); }
   return { group, triangles };
 }

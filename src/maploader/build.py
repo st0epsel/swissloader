@@ -193,7 +193,7 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
         jobs = {
             "z": pool.submit(swisstopo.terrain, store, east, north, size, STEP),
             "z2": pool.submit(swisstopo.terrain, store, *corner, AREA, COARSE),
-            "houses": pool.submit(swisstopo.houses, store, *mid),
+            "houses": pool.submit(swisstopo.houses, store, *mid, AREA),
             "trees": pool.submit(swisstopo.trees, store, *corner, AREA),
             "photo": pool.submit(swisstopo.photo, store, east, north, size, 5000),
             "area": pool.submit(swisstopo.photo, store, *corner, AREA, 4096),

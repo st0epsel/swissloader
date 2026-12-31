@@ -53,4 +53,6 @@ The interface between the map loader and AircraftSim. The loader writes a folder
 
 ## Courses
 
-Gates, own objects and laps stay in a map file of the simulator with `"landscape": "<name>"`, so several courses can share one landscape. Its gates get a `look`, and the course can choose a `sky`. These three fields don't exist in the simulator yet.
+Gates, own objects and laps stay in a map file of the simulator with `"landscape": "<name>"`, so several courses can share one landscape. Its gates get a `look`, and the course can choose a `sky`. The simulator knows `landscape`; `look` and `sky` aren't used anywhere yet.
+
+The heights of the gates count from the origin of the landscape, not from the ground below them. They can be negative.
