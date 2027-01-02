@@ -133,13 +133,17 @@ def conifers(store: Store, east, north, size, pixels: int) -> np.ndarray:
                     east, north, size, pixels)  # fmt: skip
 
 
+MIX = np.array([  # colours of the map: 0 to 10 % broadleaf, 10 to 20 %, ...
+    (0, 76, 115), (29, 83, 92), (38, 92, 70), (42, 102, 50), (40, 110, 24),
+    (42, 128, 0), (52, 156, 0), (62, 186, 0), (73, 219, 0), (85, 255, 0)], float)  # fmt: skip
+
+
 def conifer_share(picture: np.ndarray) -> np.ndarray:
-    """0 to 1 from the colours of the map: bright green is broadleaf, dark blue conifer. Where
-    the map has no value: a quarter."""
-    c = picture.astype(float)
-    # Along its colour scale the share of blue rises and that of red and green falls.
-    blue = c[..., 2] / np.maximum(c[..., 1] + c[..., 2], 1)
-    return np.where(c[..., 3] > 128, np.clip(blue / 0.6, 0.02, 0.95), 0.25)
+    """0 to 1 from the colours of the map, which shows ten steps of the share of broadleaf trees.
+    Where the map has no value: a quarter."""
+    c = picture[..., None, :3].astype(float)
+    step = ((c - MIX) ** 2).sum(-1).argmin(-1)
+    return np.where(picture[..., 3] > 128, 0.95 - 0.1 * step, 0.25)
 
 
 def drawn_map(store: Store, east, north, size, pixels: int) -> np.ndarray:

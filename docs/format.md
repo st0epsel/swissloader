@@ -1,4 +1,4 @@
-# Landscape format, version 2
+# Landscape format, version 4
 
 The interface between the map loader and AircraftSim. The loader writes a folder, the simulator only reads it. Neither imports the other. `maploader check NAME` tests a folder ([format.py](../src/maploader/format.py), only needs NumPy, so the simulator can use a copy).
 
@@ -15,7 +15,7 @@ The interface between the map loader and AircraftSim. The loader writes a folder
 
 | Field | Meaning |
 |---|---|
-| `format`, `name`, `title`, `seed` | 2; the folder's name; for the menu; of everything random |
+| `format`, `name`, `title`, `seed` | 4; the folder's name; for the menu; of everything random |
 | `sources` | has to be shown on the screen |
 | `place` | `crs`, `east`, `north`, `altitude` of the origin |
 | `size` | side of the square area |
@@ -23,6 +23,8 @@ The interface between the map loader and AircraftSim. The loader writes a folder
 | `area` | the whole area, coarse |
 | `tiles` | fine tiles on top of it |
 | `horizon` | distant terrain, or `null` |
+| `streets` | picture of distances to the edges of streets |
+| `stones` | kinds of rock |
 | `skies` | skies whose sun fits the photo |
 | `tables` | lists of things: `file`, `count`, `columns` |
 | `tree_kinds` | how each kind of tree is grown: `shape`, `seed`, `tall`, `tint` |
@@ -38,6 +40,10 @@ The interface between the map loader and AircraftSim. The loader writes a folder
 
 **`horizon`:** `spokes` × `rings` points between the radii `inner` and `outer`, which grow by the same factor from ring to ring. `heights` (`f32`, ring by ring from the inside, spokes clockwise from north) already contain the curvature of the earth. `seen` (`u8`) is 0 where a point can't be seen from the area. `photo` has the same layout: clockwise from left to right, outwards from bottom to top. `water` with `width` and `height`, or `null`.
 
+**`streets`:** `picture` covers the area, north up, one pixel for `step` metres. Red is 128 + `edge` × distance to the edge in metres, positive on the street. Green is 0 on unpaved ways; on paved ones it is above half and swings along the street, for dashes. Blue is 128 + `middle` × distance from the middle line in metres, 255 where there is no line.
+
+**`stones`:** `kind` (`u8`, one value for `step` metres, rows from south to north) is a number in the list `kinds`. Each has a `name`, three textures (`rough` face, face with `beds`, `grain` from near) and `bedded`, how much it shows beds (0 to 1).
+
 **`skies`:** `picture` is the upper half of the sky, clockwise from left to right, zenith at the top. Its left edge points to `turn` (radians clockwise from north), and white means the brightness `white`. `sun`: direction. `beam`: light of the sun on a surface facing it. `light`: light of the rest of the sky and of the ground as spherical harmonics up to the second order, for `east north up`, so that a surface shines with colour × (`light` + `beam` / π × cosine). `haze`: colour at the horizon in 32 directions clockwise from north. `shadows`: strength of the clouds' shadows.
 
 **Tables**
@@ -49,7 +55,11 @@ The interface between the map loader and AircraftSim. The loader writes a folder
 
 `turn` is in radians, counter-clockwise seen from above. `wide` stretches a tree sideways. `tone` is its brightness against others of its kind (1: the same), `warm` its colour from bluish (below 0) to yellowish (above 0).
 
-**Meshes** `houses` (detailed) and `around` (coarse) have the columns `east north up`, the normal `nx ny nz`, `u v` in metres, and `material`: 0 plaster, 1 wood, 2 tiles, 3 glass, 4 white, 5 shutter, 6 stone. For plaster the decimals are the height in metres / 100 above which the wall is wood. For tiles the decimals hold the colour of the roof (`tinted` in [buildings.py](../src/maploader/buildings.py)).
+**Meshes** `houses` (detailed) and `around` (coarse) have the columns `east north up`, `u v` in metres, `material`, `house` and `paint`. There are no normals: every triangle is flat. `material`: 0 wall, 1 wood, 2 roof, 3 window, 4 white, 5 shutter, 6 stone, 7 gravel, 8 garage door, 9 house door, 10 solar panels. `house` is a row in the table `styles`.
+
+`paint` on a wall is 0, or windows to be painted on it: columns + 512 × storeys + 32768 × (lowest storey + 4). Column *c* lies between *c* and *c* + 1 times `pitch` along `u`; `v` counts from the level of the door. `paint` on a window is its look (0 to 9) × 1,000,000 + height × 1000 + width, both in cm. On solar panels `u v` count panels; `paint` is 1 for old blue ones, plus 2 for lying ones.
+
+**`styles`**, one row for each house: `storey` height, `pitch` from window to window, `wide`, `high` and `sill` of the windows [m]; `blinds` (0 none, 1 shutters, 2 slats); `front` (0 plain, 1 windows, 2 glass); `base`, the height above which walls are wood; `wall_red wall_green wall_blue`; `seed` (0 to 1); `roof_red roof_green roof_blue` (linear); `roof` (0 clay, 1 old clay, 2 grey, 3 slate, 4 metal).
 
 ## Courses
 
@@ -57,4 +67,6 @@ Gates, own objects and laps stay in a map file of the simulator with `"landscape
 
 ## Changes
 
+- **4:** `stones` with textures `stone_…`; solar panels.
+- **3:** `streets`; table `styles`; other columns and materials for houses; textures `asphalt` and `roof_…` in place of `tiles`.
 - **2:** `cover` for the area and each tile, `tone` and `warm` for trees, colour of roofs, textures `cliff`, `scree`, `soil` and `snow`.

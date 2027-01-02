@@ -215,9 +215,10 @@ export function buildTrees(info, rows, tex, renderer) {
     }
     for (const k of kinds) { k.near.done(); k.mid.done(); }
     g.instanceCount = far; cards.visible = far > 0; ids.clearUpdateRanges(); ids.addUpdateRange(0, 2 * far); ids.needsUpdate = true; return far;
-  }, cast(x, z, half) {
-    for (const k of kinds) k.cast.count = 0;
-    for (const c of cells) if (Math.max(Math.abs(c.x - x), Math.abs(c.z - z)) < half + CELL / 2) for (let i = c.from; i < c.to; i++) { const o = 8 * i; kinds[T[o + 6]].cast.add(T[o], T[o + 1], T[o + 2], T[o + 3], T[o + 4], T[o + 5], 0, 1); }
-    for (const k of kinds) k.cast.done();
+  }, cast(x, z, half) { // what stands around a place, in portions: each function sets up one
+    const list = []; for (const c of cells) if (Math.max(Math.abs(c.x - x), Math.abs(c.z - z)) < half + CELL / 2) for (let i = c.from; i < c.to; i++) list.push(i);
+    const many = Math.max(200, Math.ceil(list.length / 24)), out = [];
+    for (let a = 0; a < list.length; a += many) out.push(() => { for (const k of kinds) k.cast.count = 0; for (const i of list.slice(a, a + many)) { const o = 8 * i; kinds[T[o + 6]].cast.add(T[o], T[o + 1], T[o + 2], T[o + 3], T[o + 4], T[o + 5], 0, 1); } for (const k of kinds) k.cast.done(); });
+    return out;
   } };
 }

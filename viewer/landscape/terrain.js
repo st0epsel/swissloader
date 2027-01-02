@@ -3,7 +3,10 @@
 import * as THREE from "three";
 import { END, NOISE, U, material } from "./common.js";
 
-export const SURFACES = ["grass", "gravel", "forest", "rock", "cliff", "scree", "soil", "snow"]; // layers of the close-up textures
+// For each kind of rock the layers of its textures: rough, with beds, from near; and how much it has beds.
+export const stoneLayers = (info, names) => info.stones.kinds.map((k) => new THREE.Vector4(names.indexOf(k.rough), names.indexOf(k.beds), names.indexOf(k.grain), k.bedded));
+export const surfacesOf = (info) => [...new Set([...SURFACES, ...info.stones.kinds.flatMap((k) => [k.rough, k.beds, k.grain])])];
+export const SURFACES = ["grass", "gravel", "forest", "rock", "cliff", "scree", "soil", "snow", "asphalt"]; // layers of the close-up textures
 const BLUR = 0.0035; // height error per distance that nobody sees: one or two pixels
 const shared = new Map();
 function indices(cells, stride) { // of a square piece with skirts; the same for all pieces of this size
@@ -39,14 +42,14 @@ function errorOf(h, n, i0, j0, cells, stride) {
 }
 
 export function groundUniforms(info, tex) { // for everything that looks up the ground: also grass
-  return { uTiles: { value: tex.lookup }, uPhotoT: { value: tex.tilePhoto }, uKindsT: { value: tex.tileKinds }, uPhotoA: { value: tex.area }, uKindsA: { value: tex.areaKinds }, uCoverT: { value: tex.tileCover }, uCoverA: { value: tex.areaCover }, uShapeT: { value: tex.tileShape }, uShapeA: { value: tex.areaShape }, uWaterA: { value: tex.areaWater } };
+  return { uTiles: { value: tex.lookup }, uPhotoT: { value: tex.tilePhoto }, uKindsT: { value: tex.tileKinds }, uPhotoA: { value: tex.area }, uKindsA: { value: tex.areaKinds }, uCoverT: { value: tex.tileCover }, uCoverA: { value: tex.areaCover }, uShapeT: { value: tex.tileShape }, uShapeA: { value: tex.areaShape }, uWaterA: { value: tex.areaWater }, uStreet: { value: tex.streets } };
 }
 
 export function buildTerrain(info, d, tex) {
-  const S = info.size, group = new THREE.Group(), T = info.tiles, names = SURFACES, pieces = [];
-  const mat = material({ side: THREE.FrontSide, uniforms: { ...groundUniforms(info, tex), uSurface: { value: tex.surfaces }, uBump: { value: tex.bumps }, uAt: { value: T.list.map((t) => new THREE.Vector2(...t.at)) }, uMean: { value: names.map((k) => new THREE.Vector3(...info.textures[k])) } },
+  const S = info.size, group = new THREE.Group(), T = info.tiles, names = surfacesOf(info), pieces = [];
+  const mat = material({ side: THREE.FrontSide, uniforms: { ...groundUniforms(info, tex), uSurface: { value: tex.surfaces }, uBump: { value: tex.bumps }, uAt: { value: T.list.map((t) => new THREE.Vector2(...t.at)) }, uMean: { value: names.map((k) => new THREE.Vector3(...info.textures[k])) }, uStones: { value: tex.stones }, uStone: { value: stoneLayers(info, names) } },
     vertex: "attribute vec4 shape; varying vec3 vP; flat varying float vL; void main() { vP = position; vL = shape.w; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }",
-    fragment: `varying vec3 vP; flat varying float vL; uniform highp sampler2DArray uPhotoT, uKindsT, uCoverT, uShapeT, uSurface, uBump; uniform sampler2D uPhotoA, uKindsA, uCoverA, uShapeA, uWaterA; uniform vec3 uMean[${names.length}]; uniform vec2 uAt[${T.list.length}]; ${NOISE}
+    fragment: `varying vec3 vP; flat varying float vL; uniform highp sampler2DArray uPhotoT, uKindsT, uCoverT, uShapeT, uSurface, uBump; uniform sampler2D uPhotoA, uKindsA, uCoverA, uShapeA, uWaterA, uStreet; uniform vec3 uMean[${names.length}]; uniform vec2 uAt[${T.list.length}]; uniform sampler2D uStones; uniform vec4 uStone[${info.stones.kinds.length}]; ${NOISE}
       const vec3 GREY = vec3(0.3, 0.5, 0.2);
       vec3 tx(int k, vec2 p) { return texture(uSurface, vec3(p, float(k))).rgb; }
       float lum(int k, vec2 p) { return dot(tx(k, p), GREY) / dot(uMean[k], GREY); } // structure of a texture without its colour, 1 on average
@@ -76,11 +79,10 @@ export function buildTerrain(info, d, tex) {
             float show = k.r * (1.0 - smoothstep(500.0, 1500.0, far)), a = noise(p * 0.55 + vP.y * 0.4) * 0.5 + noise(p * 1.4 + vP.y) * 0.3 + noise(p * 4.1 + vP.y * 2.0) * 0.2; vec4 tuft = patches(0, p / 7.0); tuft = vec4(tuft.x, tuft.y, 0.0, -tuft.z); if (lean > 0.01) tuft = mix(tuft, stone(0, vP, w, 7.0), lean); float s = 1.0 + 1.1 * (tuft.x - 1.0) + 1.7 * (patches(0, (p + vP.y * 0.7) / 33.0).x - 1.0); s = clamp(s, 0.35, 1.8); push += tuft.yzw * 0.9 * show * (1.0 - smoothstep(200.0, 600.0, far));
             made *= mix(vec3(1.0), mix(vec3(1.24, 1.16, 0.98), vec3(0.66, 0.78, 0.64), smoothstep(0.2, 0.8, a)) * mix(1.0, s, 0.95), show); }
           if (close > 0.0) { // small structure of the soft ground
-            float s = 0.0; vec2 b = vec2(0.0); vec4 a;
-            if (k.r > 0.01) { a = patches(0, p / 1.7); if (lean > 0.01) a.x = mix(a.x, stone(0, vP, w, 1.7).x, lean); s += k.r * mix(1.0, a.x, 0.75) * (0.8 + 0.4 * noise(p * 0.35)); b += k.r * a.yz; }
+            float s = 1.0; vec2 b = vec2(0.0); vec4 a;
+            if (k.r > 0.01) { a = patches(0, p / 1.7); if (lean > 0.01) a.x = mix(a.x, stone(0, vP, w, 1.7).x, lean); s = mix(s, mix(1.0, a.x, 0.75) * (0.8 + 0.4 * noise(p * 0.35)), k.r); b += k.r * a.yz; }
             if (fG > 0.01) { a = patches(1, p / 2.2); s = mix(s, mix(1.0, a.x, 0.8), fG); b = mix(b, a.yz, fG); }
             if (fD > 0.01) { a = patches(6, p / 1.6); s = mix(s, mix(1.0, a.x, 0.9), fD); b = mix(b, 1.5 * a.yz, fD); }
-            if (k.r + fG + fD < 0.3) s = mix(1.0, s, min(1.0, (k.r + fG + fD) / 0.3));
             made = mix(made, made * s, close); push += vec3(b.x, 0.0, -b.y) * close;
           }
           if (uDetail > 0.5) {
@@ -90,14 +92,25 @@ export function buildTerrain(info, d, tex) {
             if (fC > 0.01) { // scree: stones of two sizes
               vec4 a = patches(5, p / 2.6), b = patches(5, p / 9.0 + 0.4); float s = mix(1.0, a.x, 0.85 * close + 0.1) * mix(1.0, b.x, 0.55); made = mix(made, photo * s, fC); push = mix(push, vec3(a.y, 0.0, -a.z) * 1.5 * close + vec3(b.y, 0.0, -b.z) * 0.8, fC); form = mix(form, 0.75 + 0.35 * hollow, fC); }
             if (fR > 0.01) { // rock: layers in large, cracks and grain in small; its colour from the photo
+              vec2 border = e + (vec2(noise(p * 0.06), noise(p * 0.06 + 9.0)) + 0.35 * vec2(noise(p * 0.4), noise(p * 0.4 + 5.0)) - 0.675) * ${(14 / info.size).toFixed(6)}; vec4 sort = uStone[int(textureLod(uStones, border, 0.0).r * 255.0 + 0.5)]; int A = int(sort.x + 0.5), B = int(sort.y + 0.5), C = int(sort.z + 0.5); // kind of rock from the geological map
               vec3 bent = vP + vec3(0.0, 2.5 * (noise(p * 0.045) - 0.5) + 6.0 * (noise(p * 0.011 + 7.0) - 0.5), 0.0);
-              float where = smoothstep(0.35, 0.65, noise(vec2(p.x - p.y, vP.y * 1.3) * 0.019)), side = (1.0 - smoothstep(0.55, 0.8, n.y)) * mix(0.35, 1.0, smoothstep(0.3, 0.7, noise(p * 0.007 + 3.0))); vec4 big = mix(stone(3, bent.zyx + 5.0, w.zyx, 34.0).xwzy, mix(stone(4, bent, w, 23.0), stone(4, bent * vec3(1.0, 0.8, 1.0) + 11.0, w, 41.0), where), side), mid = mix(stone(3, vP.zyx + 3.1, w.zyx, 9.0).xwzy, stone(4, bent, w, 7.0), side * 0.6);
+              float where = smoothstep(0.35, 0.65, noise(vec2(p.x - p.y, vP.y * 1.3) * 0.019)), side = (1.0 - smoothstep(0.55, 0.8, n.y)) * mix(0.35, 1.0, smoothstep(0.3, 0.7, noise(p * 0.007 + 3.0))) * sort.w; vec4 big = mix(stone(A, bent.zyx + 5.0, w.zyx, 34.0).xwzy, mix(stone(B, bent, w, 23.0), stone(B, bent * vec3(1.0, 0.8, 1.0) + 11.0, w, 41.0), where), side), mid = mix(stone(A, vP.zyx + 3.1, w.zyx, 9.0).xwzy, stone(B, bent, w, 7.0), side * 0.6);
               float s = mix(1.0, big.x, 0.8) * mix(1.0, mid.x, 0.75 - 0.6 * smoothstep(250.0, 1100.0, far)); push = mix(push, big.yzw * 0.8 + mid.yzw * 0.9, fR);
-              if (close > 0.0) { vec4 small = stone(3, vP, w, 2.3); s *= mix(1.0, small.x, 0.75 * close); push += small.yzw * 0.9 * close * fR; }
+              if (close > 0.0) { vec4 small = stone(C, vP, w, 2.3); s *= mix(1.0, small.x, 0.75 * close); push += small.yzw * 0.9 * close * fR; }
               float lichen = smoothstep(0.52, 0.75, noise(p * 0.21 + vP.y * 0.17) * 0.6 + noise(p * 1.7 + vP.y) * 0.4), patchy = 0.82 + 0.36 * noise(vec2(p.x + p.y, vP.y) * 0.06);
               made = mix(made, photo * clamp(s, 0.25, 2.2) * patchy * mix(vec3(1.0), vec3(0.62, 0.64, 0.56), 0.5 * lichen), fR); form = mix(form, 0.6 + 0.5 * hollow, fR); }
             if (fS > 0.01) { vec4 a = patches(7, p / 3.0); made = mix(made, max(photo, vec3(0.6, 0.63, 0.68)) * mix(1.0, a.x, 0.5), fS); push = mix(push, vec3(a.y, 0.0, -a.z) * 0.5 * close, fS); form = mix(form, 1.0, fS); }
           }
+          { // streets: edge, surface and line in the middle from a picture of distances; colour from the photo, structure from samples
+            vec3 st = texture2D(uStreet, e).rgb * 255.0; float in_ = (st.r - 128.0) / ${info.streets.edge.toFixed(1)};
+            if (in_ > -1.0) {
+              float paved = smoothstep(0.45, 0.55, st.g / 255.0), w = max(0.05, 0.6 * max(length(dFdx(p)), length(dFdy(p)))), worn = (noise(p * 1.1) - 0.5) * 0.5 + (noise(p * 5.0) - 0.5) * 0.25; in_ += worn * mix(1.0, 0.18, paved) * close; float f = smoothstep(-w, w, in_) * mix(0.8, 1.0, paved);
+              if (f > 0.0) {
+                vec4 s = paved > 0.5 ? patches(8, p / 2.5) : patches(1, p / 2.0); vec3 base = photo * mix(1.0, s.x, close * mix(0.9, 0.7, paved));
+                if (paved > 0.5) { float old = noise(p * 0.09 + 3.0), mend = smoothstep(0.7, 0.72, noise(p * 0.35 + 11.0)) * step(0.55, old); base *= (0.93 + 0.14 * old) * (1.0 - 0.2 * mend) * mix(0.8, 1.0, smoothstep(0.0, 0.45, in_ + 0.2 * noise(p * 3.0))); // mended places, dirt along the edges
+                  float side = abs(st.b - 128.0) / ${info.streets.middle.toFixed(1)}, dash = smoothstep(0.38, 0.34, (st.g / 255.0 - 0.6) / 0.4), line = smoothstep(0.075 + w, max(0.0, 0.075 - w), side) * min(1.0, 0.15 / w) * dash * smoothstep(1.6, 2.0, in_); base = mix(base, vec3(0.62) * (0.8 + 0.3 * noise(p * 9.0)), 0.85 * line); }
+                else base *= mix(0.82, 1.08, smoothstep(0.1, 0.5, in_)); // worn tracks
+                made = mix(made, base, f); push = mix(push, vec3(s.y, 0.0, -s.z) * close * mix(0.9, 0.5, paved), f); form = mix(form, 1.0, f); } } }
           push -= n * dot(push, n); n = normalize(n + push * mix(0.8, 1.15, fR)); c = made;
           float seen = mix(1.0, form, uDetail) * mix(0.65, 1.0, open);
           c = c * (skylight(n) * seen + uBeam * max(0.0, dot(n, uSun)) * smoothstep(-0.05, 0.1, dot(plain, uSun)) * direct * mix(1.0, form, 0.4));

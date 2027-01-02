@@ -1,4 +1,4 @@
-"""Houses: walls and roofs are real; windows, doors, shutters and materials are invented."""
+"""Triangles of houses, and houses from their outline on the map."""
 
 from __future__ import annotations
 
@@ -16,36 +16,46 @@ def in_triangles(p, tris) -> np.ndarray:
 
 
 class Mesh:
-    """Triangles with normal, texture coordinates and a material number."""
+    """Triangles with texture coordinates [m], a material, the number of the house and what the
+    viewer has to paint on them."""
 
     def __init__(self):
-        self.pos, self.normal, self.uv, self.mat = [], [], [], []
+        self.pos, self.uv, self.mat, self.of, self.paint = [], [], [], [], []
+        self.house = -1
 
-    def add(self, tris, uv, mat, normal=None):
-        tris = np.asarray(tris, float).reshape(-1, 3, 3)
-        if normal is None:
-            normal = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
-            normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
-        self.pos.append(tris.reshape(-1, 3))
-        self.normal.append(np.repeat(np.broadcast_to(normal, (len(tris), 3)), 3, axis=0))
+    def add(self, tris, uv, mat, paint=0):
+        tris = np.asarray(tris, float).reshape(-1, 3)
+        self.pos.append(tris)
         self.uv.append(np.asarray(uv, float).reshape(-1, 2))
-        self.mat.append(np.full(3 * len(tris), mat))
+        for a, v in ((self.mat, mat), (self.of, self.house), (self.paint, paint)):
+            a.append(np.full(len(tris), v, np.float32))
 
-    def box(self, middle, along, out, size, mat):
-        """A box with its axes along the wall, out of it and upwards."""
-        up = np.array([0, 0, 1.0])
-        axes = np.array([along, out, up])
-        half = np.asarray(size) / 2
+    def box(self, middle, along, out, size, mat, sides=False, front=None):
+        """A box with its axes along the wall, out of it and upwards. sides: without the back,
+        which nobody sees. front: material and paint of the front, if it is another one."""
+        axes = np.array([along, out, [0, 0, 1.0]])
+        half = np.asarray(size, float) / 2
         for k in range(3):
             i, j = (k + 1) % 3, (k + 2) % 3
+            if k == 1:
+                i, j = 0, 2  # upright, as it is seen from outside
             for s in (-1, 1):
+                if sides and k == 1 and s < 0:
+                    continue
                 c = middle + s * half[k] * axes[k]
                 a, b = half[i] * axes[i], half[j] * axes[j]
                 q = [c - a - b, c + a - b, c + a + b, c - a + b]
                 w, h = 2 * half[i], 2 * half[j]
                 t = [[0, 0], [w, 0], [w, h], [0, h]]
                 pick = [0, 1, 2, 0, 2, 3]
-                self.add([q[m] for m in pick], [t[m] for m in pick], mat, s * axes[k])
+                m = front if front and k == 1 and s > 0 else (mat, 0)
+                self.add([q[n] for n in pick], [t[n] for n in pick], *m)
+
+    def rows(self, origin) -> np.ndarray:
+        if not self.pos:
+            return np.zeros((0, 8))
+        rest = (np.concatenate(a) for a in (self.mat, self.of, self.paint))
+        return np.column_stack([np.vstack(self.pos) - origin, np.vstack(self.uv), *rest])
 
 
 def from_outline(ring, surface, ground) -> dict | None:
@@ -92,110 +102,3 @@ def from_outline(ring, surface, ground) -> dict | None:
         roof += [[a, b, d], [a, d, e]]
     return {"kind": "from the map", "tris": np.array(walls + roof),
             "part": np.array(["wall"] * len(walls) + ["roof"] * len(roof))}  # fmt: skip
-
-
-PLASTER, WOOD, TILES, GLASS, WHITE, SHUTTER, STONE = range(7)
-
-
-def tinted(colour) -> float:
-    """The material of a roof with its colour (0 to 255) in the decimals: 4 bits for red, green
-    and blue each."""
-    r, g, b = (int(np.clip(round(v / 17), 0, 15)) for v in colour)
-    return TILES + (256 * r + 16 * g + b + 0.5) / 4096
-
-
-def house(mesh: Mesh, one: dict, floor: float, rng, roofing: float = TILES):
-    tris, part = one["tris"], one["part"]
-    walls, roof = tris[part == "wall"], tris[part == "roof"]
-    if not len(walls):
-        walls = np.zeros((0, 3, 3))
-    top = tris[..., 2].max()
-    spread = np.ptp(tris[..., :2].reshape(-1, 2), axis=0).max()
-    barn = rng.random() < 0.45 or spread < 7
-    base = 0.6 if barn else 3.0  # height of the plastered part
-    n = np.cross(walls[:, 1] - walls[:, 0], walls[:, 2] - walls[:, 0])
-    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
-    middle = tris.reshape(-1, 3).mean(0)
-    # Walls that lie in the same plane belong together.
-    flat = np.abs(n[:, 2]) < 0.2
-    angle = np.arctan2(n[:, 1], n[:, 0]) % np.pi
-    direction = np.stack([np.cos(angle), np.sin(angle), 0 * angle], 1)
-    offset = np.einsum("ij,ij->i", walls[:, 0] - middle, direction)
-    keys = np.round(np.stack([(angle / np.pi * 60) % 60, offset / 0.3], 1)).astype(int)
-    for key in np.unique(keys[flat], axis=0):
-        w = walls[flat & (keys == key).all(1)]
-        d = direction[flat & (keys == key).all(1)][0]
-        out = d * (1 if (w.reshape(-1, 3).mean(0) - middle) @ d > 0 else -1)
-        along = np.array([-out[1], out[0], 0.0])
-        flat2 = np.stack([(w - middle) @ along, w[..., 2] - floor], -1)
-        mesh.add(w, flat2, PLASTER, out)  # the shader makes it wood above `base`
-        mesh.mat[-1] = np.full(3 * len(w), PLASTER) + base / 100
-        u0, u1 = flat2[..., 0].min(), flat2[..., 0].max()
-        v1 = flat2[..., 1].max()
-        if u1 - u0 < 2.6:
-            continue
-        columns = max(1, int((u1 - u0 - 0.8) / (5.5 if barn else 2.7)))
-        door = rng.integers(columns) if rng.random() < 0.5 else -1
-        for c in range(columns):
-            u = u0 + (u1 - u0) * (c + 0.5) / columns
-            for storey in range(int(v1 // 2.8) + 1):
-                high = 2.05 if c == door and storey == 0 else 1.25
-                wide = 1.0 if high > 2 or not barn else 0.8
-                v = 1.05 if high > 2 else 1.65 + 2.8 * storey
-                e, f = wide / 2 + 0.45, high / 2 + 0.2
-                corners = np.array([[u + a * e, v + b * f * (0 if high > 2 and b < 0 else 1)]
-                                    for a in (-1, 0, 1) for b in (-1, 0, 1)])  # fmt: skip
-                if not in_triangles(corners, flat2).all():
-                    continue
-                q = middle + along * u + out * ((w[0, 0] - middle) @ out)
-                q[2] = floor + v
-                if high > 2:
-                    mesh.box(q + out * 0.02, along, out, (wide + 0.2, 0.12, high + 0.1), WHITE)
-                    mesh.box(q + out * 0.05, along, out, (wide, 0.12, high), SHUTTER)
-                    continue
-                mesh.box(q, along, out, (wide + 0.16, 0.14, high + 0.16), WHITE)
-                mesh.box(q + out * 0.02, along, out, (wide, 0.12, high), GLASS)
-                mesh.box(q + out * 0.03, along, out, (0.06, 0.13, high), WHITE)
-                mesh.box(q + out * 0.03, along, out, (wide, 0.13, 0.05), WHITE)
-                sill = q + out * 0.08 - np.array([0, 0, high / 2 + 0.08])
-                mesh.box(sill, along, out, (wide + 0.3, 0.2, 0.06), STONE)
-                if not barn:
-                    for s in (-1, 1):
-                        at = q + along * s * (wide / 2 + 0.33) + out * 0.04
-                        mesh.box(at, along, out, (0.48, 0.05, high + 0.1), SHUTTER)
-    # The roof gets a thickness: a lower side and edges.
-    if len(roof):
-        m = np.cross(roof[:, 1] - roof[:, 0], roof[:, 2] - roof[:, 0])
-        m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)
-        m *= np.where(m[:, 2:] < 0, -1, 1)
-        down = np.stack([m[:, 0], m[:, 1], 0 * m[:, 0]], 1)
-        size = np.linalg.norm(down, axis=1, keepdims=True)
-        down = np.where(size > 0.02, down / np.maximum(size, 1e-9), [1.0, 0, 0])
-        across = np.stack([-down[:, 1], down[:, 0], 0 * down[:, 0]], 1)
-        fall = np.cross(across, m)
-        rel = roof - middle
-        uv = np.stack(
-            [np.einsum("ijk,ik->ij", rel, across), np.einsum("ijk,ik->ij", rel, fall)], -1
-        )
-        thick = np.array([0, 0, 0.2])
-        up = roof + [0, 0, 0.06]
-        mesh.add(up, uv, roofing, m)
-        mesh.add(up - thick, uv, WOOD, -m)
-        q = np.round(up, 2)
-        count: dict = {}
-        for t in q:
-            for i in range(3):
-                e = tuple(sorted([tuple(t[i]), tuple(t[(i + 1) % 3])]))
-                count[e] = count.get(e, 0) + 1
-        for (a, b), k in count.items():
-            a, b = np.array(a), np.array(b)
-            length = np.linalg.norm(b - a)
-            if k == 1 and length > 0.05:
-                quad = [a, b, b - thick, a, b - thick, a - thick]
-                t = [[0, 0], [length, 0], [length, 0.2], [0, 0], [length, 0.2], [0, 0.2]]
-                mesh.add(quad, t, WOOD)
-        if spread > 9 and not barn:
-            best = np.argmax(roof[..., 2].max(1))
-            at = roof[best].mean(0)
-            mesh.box(np.array([at[0], at[1], top + 0.1]), np.array([1.0, 0, 0]),
-                     np.array([0, 1.0, 0]), (0.7, 0.7, 2.2), STONE)  # fmt: skip

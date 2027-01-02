@@ -8,15 +8,19 @@ from pathlib import Path
 
 import numpy as np
 
-FORMAT = 2
+FORMAT = 4
 FIELDS = {
     "format", "name", "title", "seed", "sources", "place", "size", "sun", "area", "tiles",
-    "horizon", "skies", "tables", "tree_kinds", "meshes", "models", "textures", "course",
-    "revision", "files",
+    "streets", "stones", "horizon", "skies", "tables", "tree_kinds", "meshes", "models", "textures",
+    "course", "revision", "files",
 }  # fmt: skip
 TREES = ("east", "north", "up", "height", "kind", "turn", "wide", "trunk", "crown", "tone", "warm")
 THINGS = ("east", "north", "up", "size", "turn", "tilt")
-CORNERS = ("east", "north", "up", "nx", "ny", "nz", "u", "v", "material")
+CORNERS = ("east", "north", "up", "u", "v", "material", "house", "paint")
+STYLES = (
+    "storey", "pitch", "wide", "high", "sill", "blinds", "front", "base", "wall_red",
+    "wall_green", "wall_blue", "seed", "roof_red", "roof_green", "roof_blue", "roof",
+)  # fmt: skip
 
 
 def raw(path: Path, a, kind="<f4"):
@@ -101,6 +105,15 @@ def check(folder: Path) -> list[str]:
         if tuple(t["at"]) in places:
             bad.append(f"{what}: is there twice")
         places.add(tuple(t["at"]))
+    there(info["streets"]["picture"], "streets")
+    s = info["stones"]
+    a = numbers(s["kind"], round(size / s["step"]) ** 2, "stones", "u1")
+    if a is not None and a.max() >= len(s["kinds"]):
+        bad.append("stones: a kind that doesn't exist")
+    for k in s["kinds"]:
+        for part in ("rough", "beds", "grain"):
+            if k[part] not in info["textures"]:
+                bad.append(f"stones: there is no texture {k[part]}")
     if h := info["horizon"]:
         numbers(h["heights"], h["spokes"] * h["rings"], "horizon")
         numbers(h["seen"], h["spokes"] * h["rings"], "horizon", "u1")
@@ -121,9 +134,14 @@ def check(folder: Path) -> list[str]:
         there(f"{name}_n.jpg", "textures")
     for name, t in [*info["tables"].items(), *info["meshes"].items()]:
         a = numbers(t["file"], t["count"] * len(t["columns"]), name)
-        want = CORNERS if name in info["meshes"] else TREES if name == "trees" else THINGS
+        want = {"trees": TREES, "styles": STYLES}.get(name, THINGS)
+        want = CORNERS if name in info["meshes"] else want
         if tuple(t["columns"]) != want:
             bad.append(f"{name}: the columns have to be {' '.join(want)}")
+        elif a is not None and want is CORNERS and len(a):
+            of = a.reshape(-1, len(CORNERS))[:, 6]
+            if of.min() < 0 or of.max() >= info["tables"]["styles"]["count"]:
+                bad.append(f"{name}: a house without a style")
         elif a is not None and name == "trees" and len(a):
             a = a.reshape(-1, len(TREES))
             if a[:, 4].min() < 0 or a[:, 4].max() >= len(info["tree_kinds"]):

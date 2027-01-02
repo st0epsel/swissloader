@@ -20,8 +20,20 @@ SURFACES = {  # our name -> texture; colour and normal map
     "grass": "leafy_grass", "forest": "forest_ground_04", "gravel": "gravel_road",
     "rock": "rock_face_03", "cliff": "cliff_side", "scree": "gray_rocks", "soil": "brown_mud_dry",
     "snow": "snow_02", "wood": "weathered_brown_planks", "plaster": "white_plaster_02",
-    "tiles": "clay_roof_tiles_02", "bark": "pine_bark",
+    "bark": "pine_bark", "asphalt": "asphalt_04",
+    "roof_clay": "clay_roof_tiles_03", "roof_old": "roof_09", "roof_grey": "grey_roof_01",
+    "roof_slate": "roof_slates_03", "roof_metal": "box_profile_metal_sheet",
+    "roof_gravel": "gravel_concrete",
 }  # fmt: skip
+STONES = {  # kind of rock -> rough face, face with beds, grain from near, how much it has beds
+    "limestone": ("rock_face_03", "cliff_side", "rock_face_03", 1.0),
+    "marl": ("lichen_rock", "lichen_rock", "lichen_rock", 1.0),
+    "sandstone": ("rock_face_03", "cliff_side", "rock_08", 1.0),
+    "conglomerate": ("rock_face_03", "cliff_side", "ganges_river_pebbles", 0.8),
+    "dark": ("rock_face_04", "lichen_rock", "rock_face_04", 0.3),
+    "granite": ("rock_face_04", "rock_boulder_cracked", "rock_05", 0.15),
+    "gneiss": ("rock_face", "lichen_rock", "rock_face", 0.7),
+}
 MODELS = {"rock": "rock_09", "fern": "fern_02", "shrub": "shrub_03"}
 
 
@@ -37,10 +49,23 @@ def _image(store: Store, files: dict, key: str, size="1k") -> Image.Image:
     return Image.open(io.BytesIO(_fetch(store, f.get("jpg") or f["png"])))
 
 
-def surfaces(store: Store, out: Path) -> dict:
-    """Writes the tiling textures; returns the mean colour (linear) of each."""
+def stones(store: Store, out: Path, kinds: list[str]) -> tuple[list[dict], dict]:
+    """Textures for kinds of rock: how each is put together, and the mean colours."""
+    ours = {source: name for name, source in SURFACES.items()}
+    used = {s: ours.get(s, f"stone_{s}") for k in kinds for s in STONES[k][:3]}
+    new = {name: s for s, name in used.items() if s not in ours}
+    parts = []
+    for k in kinds:
+        rough, beds, grain = (used[s] for s in STONES[k][:3])
+        parts.append({"name": k, "rough": rough, "beds": beds, "grain": grain,
+                      "bedded": STONES[k][3]})  # fmt: skip
+    return parts, surfaces(store, out, new)
+
+
+def surfaces(store: Store, out: Path, which=SURFACES) -> dict:
+    """Writes tiling textures; returns the mean colour (linear) of each."""
     mean = {}
-    for name, source in SURFACES.items():
+    for name, source in which.items():
         files = store.json(API + source)
         colour = _image(store, files, "Diffuse").convert("RGB")
         colour.save(out / f"{name}.jpg", quality=90)

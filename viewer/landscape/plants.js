@@ -48,7 +48,7 @@ export function buildPlants(info, d, tex) {
   for (const name of Object.keys(info.models)) {
     const rows = d[name], n = rows.length / 6, stone = info.models[name].solid, map = tex[`m_${name}`], geo = model(d[`m_${name}`], info.models[name]);
     const c = new Copies([[geo, stone ? solid(map, null, "#ffffff", 1, { photo: tex.area, size: info.size }) : leafy(map, name === "fern" ? "#a5b890" : "#aebf98", 0.5)]], n), s = new Copies([[geo, dark(stone ? null : map)]], n);
-    for (const m of c.meshes) m.renderOrder = 1.6; group.add(c.group); shade.add(s.group); lists.push({ rows, n, c, s, until: until[name] || 100 });
+    for (const m of c.meshes) m.renderOrder = 1.6; group.add(c.group); shade.add(s.group); lists.push({ rows, n, c, s, until: until[name] || 100, cost: info.models[name].indices / 3 });
   }
   return { group, shade, update(view, forward) {
     const p = view.at; for (const l of lawns) { const { middle, tile } = l.userData; middle.value.set(p.x + forward.x * 0.3 * tile, -p.z - forward.z * 0.3 * tile); }
@@ -57,5 +57,12 @@ export function buildPlants(info, d, tex) {
       for (let i = 0; i < n; i++) { const o = 6 * i, x = rows[o], y = rows[o + 2], z = -rows[o + 1], k = rows[o + 3], far = Math.hypot(x - p.x, y - p.y, z - p.z), u = until * Math.min(1, Math.max(0.3, k / 1.8)); if (far < u && view.sees(x, y + 0.4 * k, z, 0.9 * k, 1e9)) c.add(x, y, z, k, rows[o + 4], 1, rows[o + 5], Math.min(1, (u - far) / (0.2 * u))); }
       c.done();
     }
-  }, cast(x, z, half) { for (const { rows, n, s } of lists) { s.count = 0; for (let i = 0; i < n; i++) { const o = 6 * i; if (Math.max(Math.abs(rows[o] - x), Math.abs(-rows[o + 1] - z)) < half) s.add(rows[o], rows[o + 2], -rows[o + 1], rows[o + 3], rows[o + 4], 1, rows[o + 5], 1); } s.done(); } } };
+  }, cast(x, z, half) { // in portions of at most 250 000 triangles, and only what can be seen from around there
+    const out = [], clear = () => { for (const l of lists) { l.s.count = 0; l.s.done(); } };
+    for (const { rows, n, s, until, cost } of lists) {
+      const near = Math.min(half, until + 80), list = []; for (let i = 0; i < n; i++) if (Math.hypot(rows[6 * i] - x, -rows[6 * i + 1] - z) < near) list.push(6 * i);
+      const many = Math.max(1, Math.floor(250000 / cost)); for (let a = 0; a < list.length; a += many) out.push(() => { clear(); for (const o of list.slice(a, a + many)) s.add(rows[o], rows[o + 2], -rows[o + 1], rows[o + 3], rows[o + 4], 1, rows[o + 5], 1); s.done(); });
+    }
+    return out;
+  } };
 }

@@ -242,13 +242,13 @@ def bare_kinds(photo, slope, canopy, drawn_rock, altitude, step, near_ways):
     return tuple(np.clip(blur(a, 0.8 / step), 0, 1) for a in (rock, scree, soil, snow, made))
 
 
-ROCK = (142.0, 139.0, 132.0)  # limestone, where the photo shows no rock at all
+ROCK = (142.0, 139.0, 132.0)  # limestone
 
 
-def unstretched(photo, slope, bare, canopy, rock, step) -> np.ndarray:
+def unstretched(photo, slope, bare, canopy, rock, step, usual=ROCK) -> np.ndarray:
     """The photo looks down: at a slope s one of its pixels covers sqrt(1 + s²) of rock. Where
     that smears, or where trees hide the rock, the colour comes from rock around it that the photo
-    shows well."""
+    shows well. usual: the colour of this kind of rock, where the photo shows none at all."""
     stretch = np.sqrt(1 + slope * slope)
     seen = (1 - ramp(stretch, 1.35, 1.8)) * bare * (1 - ramp(canopy, 0.1, 0.3))
     lum = np.asarray(photo, np.float32).mean(2)
@@ -256,7 +256,7 @@ def unstretched(photo, slope, bare, canopy, rock, step) -> np.ndarray:
     seen = seen * ramp(lum, 45, 80) * (1 - ramp(greenness(photo), 0.015, 0.06)) + 1e-4
     photo = np.asarray(photo, np.float32)
     good = seen > 0.7
-    last = np.median(photo[good], axis=0) if good.sum() > 500 else ROCK
+    last = np.median(photo[good], axis=0) if good.sum() > 500 else usual
     need = np.maximum(ramp(stretch, 1.4, 2.0), rock * ramp(canopy, 0.1, 0.4))
     return spread(photo, np.where(seen > 0.02, seen, 0), need,
                   [m / step for m in (6, 20, 60, 200)], last)  # fmt: skip
@@ -296,7 +296,7 @@ def look_up(a, x, y, step):
     return a[i, j]
 
 
-def conifers(xy, height, features, share, rng, block=200.0):
+def conifers(xy, height, features, share, rng, block=60.0):
     """Which trees are conifers. The forest inventory only knows the share in an area; which tree
     is which follows from its colour and shape. How these tell conifers apart is learnt from this
     scene (regression of the share on the features), as it differs with season and photo: bare
@@ -315,6 +315,7 @@ def conifers(xy, height, features, share, rng, block=200.0):
     if explained < 0.02:  # nothing to learn: darker and more pointed is a conifer
         score = -f[:, 0] + f[:, 2]
     score = score / max(score.std(), 1e-9) + 0.5 * rng.normal(size=len(f))
+    score = score + 4 * share  # the inventory knows cells of 10 m, smaller than a block
     out = np.zeros(len(f), bool)
     cell = (xy // block).astype(int) @ [1, 100_000]
     order = np.lexsort((-score, cell))

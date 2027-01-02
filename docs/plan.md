@@ -28,7 +28,7 @@ The 300 × 300 m test piece at the Bürgenstock looks good, but ran at 24 fps, 1
 | Step | State |
 |---|---|
 | 0 own repository | done, except for moving the folder and the first commit |
-| 1 format | done, now version 2: [format.md](format.md), checked by `maploader check` and tests |
+| 1 format | done, now version 4: [format.md](format.md), checked by `maploader check` and tests |
 | 2 renderer | built; **waiting for the frame rate on a real graphics card** |
 | 3 loader | open. `maploader piece` already makes 3 × 3 km with 500 × 500 m of fine tiles, at any place, and finds out kinds of ground, trees and the sun itself |
 | 4 AircraftSim | open |

@@ -4,15 +4,15 @@
 // Camera: near 0.15, far 60000. Heights: land.ground(x, z).
 import * as THREE from "three";
 import { U } from "./common.js";
-import { buildHouses } from "./houses.js";
+import { ROOFS, buildHouses, styleTexture } from "./houses.js";
 import { buildPlants } from "./plants.js";
 import { Shadows } from "./shadows.js";
 import { Sky } from "./sky.js";
-import { SURFACES, buildHorizon, buildTerrain } from "./terrain.js";
+import { buildHorizon, buildTerrain, surfacesOf } from "./terrain.js";
 import { buildTrees } from "./trees.js";
 import { View } from "./view.js";
 
-export const FORMAT = 2, NEAR = 0.15, FAR = 60000;
+export const FORMAT = 4, NEAR = 0.15, FAR = 60000;
 
 // The direction of the ground at each value of a grid as a picture, and in its last channel how
 // far it lies below its surroundings (dark: a hollow, bright: a ridge). So that the relief stays
@@ -51,14 +51,16 @@ export class Landscape {
       const t = new THREE.DataArrayTexture(out, w, h, names.length); if (colour) t.colorSpace = THREE.SRGBColorSpace; return smooth(t);
     };
     const layers = async (names, n, k) => { const out = new Uint8Array(k * n * n * names.length); await Promise.all(names.map(async (v, i) => out.set(await bytes(v), k * n * n * i))); return smooth(new THREE.DataArrayTexture(out, n, n, names.length)); };
-    const grey = (a, w, h) => smooth(Object.assign(new THREE.DataTexture(a, w, h, THREE.RedFormat), { unpackAlignment: 1 })), names = SURFACES, H = info.horizon;
+    const grey = (a, w, h) => smooth(Object.assign(new THREE.DataTexture(a, w, h, THREE.RedFormat), { unpackAlignment: 1 })), names = surfacesOf(info), H = info.horizon;
     await Promise.all([
       floats(info.area.heights).then((a) => { d.area = a; tex.areaShape = smooth(new THREE.DataTexture(shapeOf(a, info.nArea, info.area.step), info.nArea, info.nArea)); }), bytes(info.area.cover).then((a) => { tex.areaCover = smooth(new THREE.DataTexture(a, info.nArea, info.nArea)); }), bytes(info.area.ground).then((a) => { tex.areaKinds = smooth(new THREE.DataTexture(a, info.nArea, info.nArea)); }), picture(info.area.photo).then((t) => { tex.area = t; }),
       (info.area.water ? bytes(info.area.water) : Promise.resolve(new Uint8Array(info.nArea ** 2))).then((a) => { tex.areaWater = grey(a, info.nArea, info.nArea); }),
       Promise.all(T.list.map((t) => floats(t.heights))).then((a) => { d.tiles = a; const shapes = new Uint8Array(4 * nT * nT * N); a.forEach((v, i) => shapes.set(shapeOf(v, nT, T.step), 4 * nT * nT * i)); tex.tileShape = smooth(new THREE.DataArrayTexture(shapes, nT, nT, N)); const all = new Float32Array(nT * nT * N); a.forEach((v, i) => all.set(v, nT * nT * i)); tex.tileHeights = new THREE.DataArrayTexture(all, nT, nT, N); Object.assign(tex.tileHeights, { format: THREE.RedFormat, type: THREE.FloatType, needsUpdate: true }); }),
       layers(T.list.map((t) => t.ground), info.nKinds, 4).then((t) => { tex.tileKinds = t; }), layers(T.list.map((t) => t.cover), info.nKinds, 4).then((t) => { tex.tileCover = t; }), stack(T.list.map((t) => t.photo), true).then((t) => { tex.tilePhoto = t; }),
       stack(names.map((k) => `${k}.jpg`), true).then((t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; tex.surfaces = t; }), stack(names.map((k) => `${k}_n.jpg`), false).then((t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; tex.bumps = t; }),
-      ...["wood", "plaster", "tiles", "bark"].map((k) => picture(`${k}.jpg`, { tile: true }).then((t) => { tex[k] = t; })), ...["wood", "tiles"].map((k) => picture(`${k}_n.jpg`, { tile: true, colour: false }).then((t) => { tex[`${k}_n`] = t; })),
+      ...["wood", "plaster", "bark"].map((k) => picture(`${k}.jpg`, { tile: true }).then((t) => { tex[k] = t; })), ...["wood"].map((k) => picture(`${k}_n.jpg`, { tile: true, colour: false }).then((t) => { tex[`${k}_n`] = t; })),
+      bytes(info.stones.kind).then((a) => { const n = Math.round(info.size / info.stones.step); tex.stones = Object.assign(new THREE.DataTexture(a, n, n, THREE.RedFormat), { unpackAlignment: 1, needsUpdate: true }); }),
+      picture(info.streets.picture, { colour: false }).then((t) => { t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; tex.streets = t; }), stack(ROOFS.map((k) => `${k}.jpg`), true).then((t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; tex.roofs = t; }), stack(ROOFS.map((k) => `${k}_n.jpg`), false).then((t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; tex.roofBumps = t; }),
       ...["leaves", "fir"].map((k) => cutout(`${k}.png`, true).then((t) => { tex[k] = t; })),
       ...Object.entries(info.models).flatMap(([k, m]) => [cutout(m.picture, false).then((t) => { tex[`m_${k}`] = t; }), file(m.file).then((r) => r.arrayBuffer()).then((b) => { d[`m_${k}`] = b; })]),
       ...Object.entries({ ...info.tables, ...info.meshes }).map(([k, t]) => floats(t.file).then((a) => { d[k] = a; })), info.course ? floats(info.course.file).then((a) => { this.course = a; }) : null,
@@ -69,9 +71,19 @@ export class Landscape {
     this.sky = new Sky(info.skies, image, Math.min(skyPixels, renderer.capabilities.maxTextureSize)); await this.sky.use(sky);
     let low = 1e9, high = -1e9; for (const h of d.area) { if (h < low) low = h; if (h > high) high = h; }
     this.view = new View(info.size, info.area.step, d.area); this.terrain = buildTerrain(info, d, tex); this.trees = buildTrees(info, d.trees, tex, renderer); this.plants = buildPlants(info, d, tex); this.shadows = new Shadows(renderer, info.size, low, high, shadowPixels);
-    this.group = new THREE.Group(); this.houses = Object.keys(info.meshes).map((k) => buildHouses(d[k], tex)); this.group.add(this.terrain.group, this.trees.group, this.plants.group, ...this.houses, this.sky.mesh); if (H) this.group.add((this.horizon = buildHorizon(info, d, tex)).group);
-    const plain = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), copy = (m) => { const c = new THREE.Mesh(m.geometry, plain); c.frustumCulled = false; return c; };
-    this.shadows.near.add(this.trees.shade, this.plants.shade, ...this.houses.map(copy)); this.shadows.far.add(this.trees.discs, ...this.houses.map(copy)); this.shadows.whole();
+    this.group = new THREE.Group(); tex.styles = styleTexture(d.styles); this.houses = Object.keys(info.meshes).map((k) => buildHouses(d[k], tex, info.textures)); this.group.add(this.terrain.group, this.trees.group, this.plants.group, ...this.houses, this.sky.mesh); if (H) this.group.add((this.horizon = buildHorizon(info, d, tex)).group);
+    const plain = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), copy = (g) => { const c = new THREE.Group(); for (const m of g.children) c.add(new THREE.Mesh(m.geometry, plain)); return c; };
+    for (const o of [this.trees, this.plants, ...this.houses.map((h) => ({ shade: copy(h), cast: () => [() => {}] }))]) this.shadows.cast(o); this.shadows.far.add(this.trees.discs, ...this.houses.map(copy)); this.shadows.whole(); this.#warm(renderer);
+  }
+
+  // Draws a corner of everything once. Otherwise three.js hands each thing to the graphics card
+  // when it first comes into view: behind a ridge that is a hundred at once, and the picture stops.
+  #warm(renderer) {
+    const all = new THREE.Scene(), camera = new THREE.PerspectiveCamera(75, 1, NEAR, FAR), target = new THREE.WebGLRenderTarget(4, 4), was = [], before = renderer.getRenderTarget(); this.shadows.first(); all.add(this.group); this.view.update(camera);
+    this.group.traverse((o) => { was.push([o, o.visible, o.frustumCulled, o.count, o.geometry && { ...o.geometry.drawRange }]); o.visible = true; o.frustumCulled = false; if (o.isInstancedMesh) o.count = Math.max(1, o.count); if (o.geometry) o.geometry.setDrawRange(0, 3); });
+    renderer.setRenderTarget(target); for (let k = 0; k < 4; k++) { for (const q of this.terrain.pieces) q.g.setIndex(q.levels[k % q.levels.length][1]); renderer.render(all, camera); }
+    renderer.readRenderTargetPixels(target, 0, 0, 1, 1, new Uint8Array(4)); renderer.setRenderTarget(before); target.dispose(); all.remove(this.group);
+    for (const [o, visible, culled, count, range] of was) { o.visible = visible; o.frustumCulled = culled; if (o.isInstancedMesh) o.count = count; if (range) o.geometry.setDrawRange(range.start, range.count); }
   }
 
   ground(x, z) { // height under a point
@@ -85,6 +97,8 @@ export class Landscape {
   update(camera, dt) { // before each picture
     U.uTime.value += dt; this.view.update(camera); const f = camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
     this.pieces = this.terrain.update(this.view); this.pictures = this.trees.update(this.view); if (this.plants.group.visible) this.plants.update(this.view, f);
-    this.shadows.update(camera, (x, z, half) => { this.trees.cast(x, z, half); this.plants.cast(x, z, half); });
+    // Where the camera will be: shadows are drawn ahead of it, a part in each picture.
+    const p = camera.position, v = this.speed ??= new THREE.Vector3(); if (this.was && dt > 0) { const now = p.clone().sub(this.was).divideScalar(dt); if (now.length() < 150) v.lerp(now, Math.min(1, 4 * dt)); else v.set(0, 0, 0); } (this.was ??= new THREE.Vector3()).copy(p);
+    this.shadows.update(camera, v, dt);
   }
 }

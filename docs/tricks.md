@@ -14,7 +14,9 @@ The goal: 60 pictures per second on a laptop, good from 1 m above the grass to t
 | Never visible | The loader computes which distant slopes can be seen from anywhere in the flying area. The others aren't in the file | done: 26 % of the distant slopes are left out |
 | Hidden behind houses and trees | Occlusion queries of the graphics card arrive a picture late, and three.js only offers them with WebGPU ([forum](https://discourse.threejs.org/t/in-three-js-have-occlusion-culling/15076.md)). Hills hide far more here | not planned |
 | Fewer draw calls | Copies of a shape in one call (instancing) | done |
-| Shadows only once | Nothing that casts a shadow moves, so one large shadow picture is drawn at the start | done with two pictures: a fine one around the camera, drawn again every 42 m, and a coarse one of the area |
+| Shadows only once | Nothing that casts a shadow moves, so one large shadow picture is drawn at the start | done with two pictures: a fine one around the camera, and a coarse one of the area |
+| Shadows ahead of time | The next fine shadow picture is made for where the camera will be (from its speed), in a spare picture, about 0.25 million triangles in each frame. Before, all came in one frame: up to 7 million | done |
+| Nothing handed over in flight | three.js hands a thing to the graphics card when it first comes into view. While loading, a corner of everything is drawn once | done |
 | Fewer pixels | The sharpness follows the frame rate | done, not yet tried on a real graphics card |
 
 ## Simpler with distance
@@ -66,9 +68,23 @@ Rules for any place; nothing is set by hand for one landscape. Tried on eight pl
 | Where the sun stood | The direction whose computed light and shadow fits the photo best | done |
 | Photo without sun and shadow | The photo is divided by the computed light. How much light is left in shade is measured at the borders of shadows. Photos are put together from several flights, so ground that is blue and dark also counts as shade | done; deep shade keeps little detail |
 | What stands on the ground | Surface model minus terrain: height, density and gaps of the woods, low growth, trees that the list lacks (a fifth to a third of all) | done; no trees above 2400 m, where only errors are left |
-| Conifer or not | The forest inventory knows the share in an area. Which tree it is follows from colour and shape, learnt for each landscape; the share stays | done, weak: colour and shape explain 8 to 42 % of the inventory |
+| Conifer or not | The forest inventory knows the share in cells of 10 m, the habitat map most single trees. Which tree of a wood it is follows from colour and shape, learnt for each landscape; the share stays | done |
+| Kind of rock | The geological map names it; seven kinds have their own textures, beds and usual colour. The colour itself comes from the photo | done |
+| Solar panels | The register knows house and power, so the number of panels. Panels are laid on the roof as a grid; the photo decides where it is darkest and bluest | done: seen for 70 to 76 % of the plants. Without the register it would also see some on 3 of 10 houses that have none |
 | Colour of each tree | From the photo at its crown | done |
 | Kind of bare ground | Colour, slope and drawn rock give rock, scree, soil and snow | done |
 | Stretched rock | Where a slope stretches the photo or trees hide the rock, the colour comes from well-seen rock around, from near to far. Close up, textures are laid on from three sides | done; grass on steep ground can still look stretched |
 | Rougher rock | Terrain is smoother than rock. Its own roughness is measured from wave to wave and continued to smaller ones | done, two steps |
 | Pieces of terrain by error | A piece is drawn coarser when nobody can see the difference | done |
+
+## Houses and streets ([homes.py](../src/maploader/homes.py), [streets.py](../src/maploader/streets.py))
+
+| Trick | How | State |
+|---|---|---|
+| Known before invented | The federal register gives floors, use, year and entrance; rules fill the gaps | done: 94 to 98 % of the houses in three places are in it |
+| Village or city | Share of the ground under houses within 1 km²: 3.8 % (Obbürgen) counts as 0, 47 % (Zürich City) as 1. It shifts storey heights and decides between silo, skyscraper and glass front | done |
+| Windows near and far | Real shapes in the middle 500 × 500 m; further out the shader paints them on the wall from one number | done |
+| One row for each house | Colours and sizes are in a table that the shader looks up, not in every corner | done |
+| Roofs | Structure from a sample at its real size, colour from the photo | done |
+| Sharp streets from a small picture | The picture stores the distance to the edge, not the street, so the edge stays sharp close up | done; bridges still lie on the ground |
+| Width of streets | Measured across the street in the photo where its edges are clear | done for 12 to 24 % of the pieces, the rest by class |

@@ -30,8 +30,10 @@ WMS = "https://wms.geo.admin.ch/"
 WMTS = "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/2056/"
 SCALES = {20.0: 19, 10.0: 20, 5.0: 21, 2.5: 22, 2.0: 23}  # [m] per pixel -> level of the tiles
 HOSTS = {"data.geo.admin.ch", "3d.geo.admin.ch", "wms.geo.admin.ch", "wmts.geo.admin.ch",
-         "vectortiles.geo.admin.ch", "api.polyhaven.com", "dl.polyhaven.org"}  # fmt: skip
+         "vectortiles.geo.admin.ch", "api3.geo.admin.ch",
+         "api.polyhaven.com", "dl.polyhaven.org"}  # fmt: skip
 MAX_BYTES = 400_000_000  # of one file, also unpacked
+MAX_UNPACKED = 6_000_000_000  # of a file that is read piece by piece
 
 
 class Store:
@@ -159,38 +161,72 @@ def surface(store: Store, east, north, size) -> np.ndarray | None:
 
 
 # ---------------------------------------------------------------------------- houses
-def houses(store: Store, east: float, north: float) -> list[dict]:
-    """All buildings of the map sheet at this place: triangles (n, 3, 3) in LV95 and heights
-    above sea, one part ("roof", "wall") and colour per triangle. Empty where swisstopo has no file
-    in this format, as in much of the high mountains."""
-    files = assets(store, "swissbuildings3d_3_0", east, north)
-    names = [k for k in files if k.endswith(".citygml.zip")]
-    if not names:
-        return []
-    text = unzip(store.get(files[names[-1]])).decode("utf-8")
-    colours = {}
-    for m in re.finditer(r"<app:X3DMaterial.*?</app:X3DMaterial>", text, re.S):
-        c = re.search(r"diffuseColor>([^<]+)<", m[0])
-        if c:
-            rgb = [float(v) for v in c[1].split()]
-            colours.update(dict.fromkeys(re.findall(r"target>#([^<]+)<", m[0]), rgb))
-    out = []
-    for block in text.split("<bldg:Building ")[1:]:
-        block = block.split("</bldg:Building>")[0]
-        tris, parts, rgbs = [], [], []
-        for s in re.finditer(r"<bldg:(Roof|Wall)Surface .*?</bldg:\1Surface>", block, re.S):
-            for p in re.finditer(
-                r'<gml:Polygon gml:id="([^"]+)".*?<gml:posList[^>]*>([^<]+)<', s[0], re.S
-            ):
-                ring = np.array(p[2].split(), float).reshape(-1, 3)[:-1]
-                fan = [ring[[0, i, i + 1]] for i in range(1, len(ring) - 1)]
-                tris += fan
-                parts += [s[1].lower()] * len(fan)
-                rgbs += [colours.get(p[1], [0.8, 0.8, 0.8])] * len(fan)
-        if tris:
-            kind = re.search(r'name="OBJEKTART">\s*<gen:value>([^<]+)<', block)
-            out.append({"kind": kind[1] if kind else "", "tris": np.array(tris),
-                        "part": np.array(parts), "rgb": np.array(rgbs)})  # fmt: skip
+def _buildings(data: bytes):
+    """The text of each building of a packed CityGML file. A city takes gigabytes unpacked, so it
+    is read piece by piece."""
+    z = zipfile.ZipFile(io.BytesIO(data))
+    info = max(z.infolist(), key=lambda i: i.file_size)
+    if info.file_size > MAX_UNPACKED:
+        raise ValueError(f"{info.filename} is too large")
+    rest = b""
+    with z.open(info) as f:
+        while piece := f.read(1 << 24):
+            *whole, rest = (rest + piece).split(b"</bldg:Building>")
+            for block in whole:
+                at = block.find(b"<bldg:Building ")
+                if at >= 0:
+                    yield block[at:]
+
+
+SURFACE = re.compile(rb"<bldg:(Roof|Wall)Surface .*?</bldg:\1Surface>", re.S)
+RING = re.compile(rb"<gml:Polygon gml:id=.*?<gml:posList[^>]*>([^<]+)<", re.S)
+KIND = re.compile(rb'name="OBJEKTART">\s*<gen:value>([^<]+)<')
+
+
+def houses(store: Store, east: float, north: float, size: float) -> list[dict]:
+    """All buildings with their middle in a square with its corner at (east, north): triangles
+    (n, 3, 3) in LV95 and heights above sea, and one part ("roof", "wall") per triangle. Empty
+    where swisstopo has no file in this format, as in much of the high mountains."""
+    found = {}  # the square may lie on several map sheets
+    for a, b in (
+        (0.5, 0.5),
+        (0, 0),
+        (0, 1),
+        (1, 0),
+        (1, 1),
+        (0, 0.5),
+        (0.5, 0),
+        (1, 0.5),
+        (0.5, 1),
+    ):
+        files = assets(store, "swissbuildings3d_3_0", east + a * size, north + b * size)
+        for name in (k for k in files if k.endswith(".citygml.zip")):
+            sheet = name.split("_2056_")[0].rsplit("_", 1)[1]
+            found[sheet] = max(found.get(sheet, ("", "")), (name, files[name]))
+    corner, out = np.array([east, north]), []
+    for _, url in found.values():
+        for block in _buildings(store.get(url)):
+            first = RING.search(block)
+            if not first:
+                continue
+            at = np.array(first[1].split(None, 2)[:2], float) - corner
+            if at.min() < -300 or at.max() > size + 300:
+                continue
+            tris, parts = [], []
+            for s in SURFACE.finditer(block):
+                for p in RING.finditer(s[0]):
+                    ring = np.array(p[1].split(), float).reshape(-1, 3)[:-1]
+                    fan = [ring[[0, i, i + 1]] for i in range(1, len(ring) - 1)]
+                    tris += fan
+                    parts += [s[1].decode().lower()] * len(fan)
+            if not tris:
+                continue
+            tris = np.array(tris)
+            middle = (tris[..., :2].min((0, 1)) + tris[..., :2].max((0, 1))) / 2 - corner
+            if middle.min() >= 0 and middle.max() < size:
+                kind = KIND.search(block)
+                out.append({"kind": kind[1].decode() if kind else "", "tris": tris,
+                            "part": np.array(parts)})  # fmt: skip
     return out
 
 

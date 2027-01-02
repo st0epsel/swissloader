@@ -27,9 +27,11 @@ def small(folder):
     )
     raw("rock.f32", [[1, 2, 0, 1, 0, 0]])
     raw("m.bin", np.zeros(8 * 3 + 3))
-    raw("houses.f32", np.zeros((3, 9)))
+    raw("houses.f32", np.zeros((3, 8)))
+    raw("styles.f32", np.ones((1, len(format.STYLES))))
     raw("course.f32", np.zeros((4, 3)))
-    for name in ("area.jpg", "t.jpg", "m.png", "sky.jpg", "grass.jpg", "grass_n.jpg"):
+    raw("stones.u8", np.zeros((1, 1)), "u1")
+    for name in ("area.jpg", "t.jpg", "m.png", "sky.jpg", "grass.jpg", "grass_n.jpg", "s.png"):
         (folder / name).write_bytes(b"picture")
     kind = {"shape": "fir", "seed": 1, "tall": True, "tint": "#ffffff"}
     table = lambda f, n, c, **k: {"file": f, "count": n, "columns": c, **k}
@@ -42,11 +44,15 @@ def small(folder):
         "tiles": {"size": 50.0, "step": 0.5, "ground_step": 0.25, "photo_step": 0.2,
                   "list": [{"at": [1, 0], "heights": "t.f32", "ground": "t.u8", "cover": "t_c.u8",
                             "photo": "t.jpg"}]},
+        "streets": {"picture": "s.png", "step": 0.75, "edge": 25.0, "middle": 20.0},
+        "stones": {"kind": "stones.u8", "step": 100.0, "kinds": [
+            {"name": "marl", "rough": "grass", "beds": "grass", "grain": "grass", "bedded": 1.0}]},
         "horizon": None,
         "skies": [{"name": "a", "title": "A", "picture": "sky.jpg", "white": 3.0, "turn": 0.0,
                    "sun": [0, 0, 1], "beam": [1, 1, 1], "light": [[0, 0, 0]] * 9,
                    "haze": [[0, 0, 0]] * 32, "shadows": 0.0}],
         "tables": {"trees": table("trees.f32", 2, format.TREES),
+                   "styles": table("styles.f32", 1, format.STYLES),
                    "rock": table("rock.f32", 1, format.THINGS)},
         "tree_kinds": [kind, kind], "meshes": {"houses": table("houses.f32", 3, format.CORNERS)},
         "models": {"rock": {"file": "m.bin", "vertices": 3, "indices": 3, "picture": "m.png"}},
@@ -74,7 +80,7 @@ def _rewrite(folder, change):
     (lambda f: (f / "new.txt").write_text("x"), "not listed"),
     (lambda f: (f / "area.jpg").write_bytes(b"Picture"), "revision"),
     (lambda f: (f / "landscape.json").write_text("{"), "can't be read"),
-    (lambda f: (f / "landscape.json").write_text('{"format": 1}'), "format 2"),
+    (lambda f: (f / "landscape.json").write_text('{"format": 1}'), "format 4"),
     (lambda f: f.rename(f.with_name("two")), "is called"),
 ])  # fmt: skip
 def test_damaged_copies(tmp_path, damage, expected):
