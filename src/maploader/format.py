@@ -8,11 +8,11 @@ from pathlib import Path
 
 import numpy as np
 
-FORMAT = 4
+FORMAT = 5
 FIELDS = {
     "format", "name", "title", "seed", "sources", "place", "size", "sun", "area", "tiles",
-    "streets", "stones", "horizon", "skies", "tables", "tree_kinds", "meshes", "models", "textures",
-    "course", "revision", "files",
+    "streets", "stones", "habitat", "horizon", "skies", "tables", "tree_kinds", "meshes", "models",
+    "textures", "course", "revision", "files",
 }  # fmt: skip
 TREES = ("east", "north", "up", "height", "kind", "turn", "wide", "trunk", "crown", "tone", "warm")
 STEMS = ("tree", "east", "north", "rise")
@@ -22,7 +22,18 @@ STYLES = (
     "storey", "pitch", "wide", "high", "sill", "blinds", "front", "base", "wall_red",
     "wall_green", "wall_blue", "seed", "roof_red", "roof_green", "roof_blue", "roof",
 )  # fmt: skip
-COLUMNS = {"trees": TREES, "beyond": TREES, "stems": STEMS, "styles": STYLES}  # others: THINGS
+MASTS = ("east", "north", "up", "height", "kind", "heading", "reach", "marked")
+CABLES = ("east", "north", "up", "to_east", "to_north", "to_up", "sag", "kind", "marked")
+COLUMNS = {
+    "trees": TREES, "beyond": TREES, "stems": STEMS, "styles": STYLES, "masts": MASTS,
+    "cables": CABLES,
+}  # fmt: skip  # others: THINGS
+
+
+def origin(columns, half: float, zero: float) -> list[float]:
+    """What to take away from a table whose places count from the corner and from the sea."""
+    of = lambda k: half if k.endswith(("east", "north")) else zero if k.endswith("up") else 0.0
+    return [of(k) for k in columns]
 
 
 def raw(path: Path, a, kind="<f4"):
@@ -116,6 +127,10 @@ def check(folder: Path) -> list[str]:
         for part in ("rough", "beds", "grain"):
             if k[part] not in info["textures"]:
                 bad.append(f"stones: there is no texture {k[part]}")
+    s = info["habitat"]
+    a = numbers(s["kind"], round(size / s["step"]) ** 2, "habitat", "u1")
+    if a is not None and a.max() >= len(s["kinds"]):
+        bad.append("habitat: a kind that doesn't exist")
     if h := info["horizon"]:
         numbers(h["heights"], h["spokes"] * h["rings"], "horizon")
         numbers(h["seen"], h["spokes"] * h["rings"], "horizon", "u1")
@@ -146,6 +161,12 @@ def check(folder: Path) -> list[str]:
         elif a is not None and name == "stems" and len(a):
             if a[::4].min() < 0 or a[::4].max() >= info["tables"]["trees"]["count"]:
                 bad.append("stems: a tree that doesn't exist")
+        elif a is not None and name == "masts" and len(a):
+            if a.reshape(-1, len(MASTS))[:, 3].min() <= 0:
+                bad.append("masts: heights have to be larger than 0")
+        elif a is not None and name == "cables" and len(a):
+            if a.reshape(-1, len(CABLES))[:, 6].min() < 0:
+                bad.append("cables: none can hang upwards")
         elif a is not None and name in ("trees", "beyond") and len(a):
             a = a.reshape(-1, len(TREES))
             if a[:, 4].min() < 0 or a[:, 4].max() >= len(info["tree_kinds"]):

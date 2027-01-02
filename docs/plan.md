@@ -20,18 +20,18 @@ The 300 × 300 m test piece at the Bürgenstock looks good, but ran at 24 fps, 1
 | Part | Job |
 |---|---|
 | Map loader (`maploader`, own repository) | download, edit the course, decide what stands where, write a landscape folder and a map file |
-| AircraftSim | read both, fly, collide, race; never needs the internet or the loader |
-| Renderer | **one** folder of ES modules (`viewer/landscape/`) that only needs three.js. Its source is in the loader; AircraftSim gets a copy, and a test compares the fingerprint |
+| AircraftSim | the game: read both, draw, fly, collide, race; never needs the internet or the loader |
+| Renderer | **one** folder of ES modules in AircraftSim (`viz/static/js/landscape/`) that only needs three.js. The preview of the loader uses it from there |
 
 ## State
 
 | Step | State |
 |---|---|
 | 0 own repository | done, except for moving the folder and the first commit |
-| 1 format | done, now version 4: [format.md](format.md), checked by `maploader check` and tests |
+| 1 format | done, now version 5: [format.md](format.md), checked by `maploader check` and tests |
 | 2 renderer | built; **waiting for the frame rate on a real graphics card** |
-| 3 loader | open. `maploader piece` already makes 3 × 3 km with 500 × 500 m of fine tiles, at any place, and finds out kinds of ground, trees and the sun itself. Two courses as proofs of concept in `courses/`, with gates in the preview |
-| 4 AircraftSim | first version: maps with a `landscape` can be flown, terrain, trees and houses are solid in the game layer. Open: contact with slopes, `look`, `sky` |
+| 3 loader | done: any place in Switzerland, 1 to 5 km, fine along the course; preview and build as a library (`library.py`). The editor is the map maker of AircraftSim. Gate types as below are open; all gates are frames |
+| 4 AircraftSim | done: renderer in the game, solid ground, trees, houses, wires and turbine towers, map maker with preview and build, tilted gates. Open: wind (turbines already turn, each at its own rate), weather, gliders |
 
 Changed while building: the coarse part is one grid and one photo (0.73 m) instead of 140 tiles, with fine tiles on top. Lakes are a mask, because the terrain already contains their surface. The step 2 landscape is 3 × 3 km at once, so that the measured frame rate counts.
 

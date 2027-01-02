@@ -1,4 +1,4 @@
-"""A landscape of 3 x 3 km: coarse everywhere, with fine tiles where the course runs.
+"""A landscape: a square of 1 to 5 km, coarse everywhere, with fine tiles where the course runs.
 
 Real: terrain, colours of the ground, places and heights of trees, shapes of houses.
 Invented, always the same for the same seed: kinds of trees, windows, materials, boulders,
@@ -22,12 +22,14 @@ from scipy.spatial import cKDTree
 from . import (
     atlas,
     beyond,
+    course,
     cover,
     filters,
     format,
     homes,
     horizon,
     looks,
+    obstacles,
     register,
     skies,
     solar,
@@ -37,13 +39,14 @@ from . import (
 from .buildings import Mesh, from_outline, in_triangles
 from .filters import blur as _blur
 from .filters import look_up, ramp
+from .fine import MASK, PHOTO, STEP, TILE, Blocks, along, middle
 
 Image.MAX_IMAGE_PIXELS = 100_000_000
 AREA, COARSE = 3000.0, 2.0  # [m] side of the landscape; its terrain and kinds of ground
-TILE, STEP, MASK, PHOTO = 250.0, 0.5, 0.25, 0.2  # [m] fine tiles: terrain, kinds, photo
 COVER = {"landcover", "transportation", "water"}
 DENSE = 20.0  # [m] cells of the density of houses
 HOUSE = 0.5  # [m] cells that know their house
+HABITAT = 2.0  # [m] cells of the kind of ground in the habitat map
 STONES = 4.0  # [m] cells of the kinds of rock
 CELL = 1.0  # [m] cells of the height of trees and houses
 TREES_END = 2400.0  # [m] above sea: no trees higher up in Switzerland, only errors of the data
@@ -72,17 +75,18 @@ def _discs(shape, step, x, y, r) -> np.ndarray:
     return out
 
 
-def _filled(colour: np.ndarray, bad: np.ndarray, avoid: np.ndarray) -> np.ndarray:
+def _filled(colour, bad, avoid, sigmas=(4, 12, 40, 120, 300), last=None) -> np.ndarray:
     """Replaces bad places by the colours around them, from near to far; not by those of places
-    to avoid."""
+    to avoid. last: the colours where nothing near is good."""
     source, need, made = ~(bad | avoid), bad.astype(float), np.zeros_like(colour)
-    for sigma in (4, 12, 40, 120, 300):
+    last = colour if last is None else last
+    for sigma in sigmas:
         w = _blur(source, sigma)
         near = np.dstack([_blur(c * source, sigma) for c in np.moveaxis(colour, 2, 0)])
         share = np.clip(w * 8, 0, 1) * need
         made += share[..., None] * near / np.maximum(w, 1e-6)[..., None]
         need -= share
-    return np.where(bad[..., None], made + need[..., None] * colour, colour)
+    return np.where(bad[..., None], made + need[..., None] * last, colour)
 
 
 def _drawn(n: int, step: float, areas=(), lines=()) -> np.ndarray:
@@ -292,6 +296,22 @@ def _asked(say, what, otherwise, ask, *where):
         return otherwise
 
 
+def _mapped(habitat) -> dict[str, np.ndarray]:
+    """What the habitat map says about the ground, as shares with soft borders: it was drawn from
+    pictures of other years, and not to the metre."""
+    name = np.array([*atlas.KINDS, "none"])[habitat]
+    soft = lambda *kinds: _blur(np.isin(name, kinds).astype(np.float32), 1.5)
+    number = np.array([float(v[0][0]) for v in atlas.HABITATS.values()] + [0.0])[habitat]
+    bushes = np.array([v[3] for v in atlas.HABITATS.values()] + [0.0], np.float32)[habitat]
+    return {
+        "rock": soft("rock", "slab turf"),
+        "stones": soft("scree", "gravel flat"),
+        "ice": soft("glacier"),
+        "growth": _blur(np.isin(number, (2, 4, 5)).astype(np.float32), 1.5),
+        "bushes": _blur(bushes, 1.5),
+    }
+
+
 def _solar(store, houses, facts, plants) -> dict:
     """Solar panels of each house that has some: their places, the year, and whether the photo
     shows them. Places count from the corner of the map, as those of the houses."""
@@ -398,8 +418,7 @@ def _facts(rows, owner, corner, area) -> dict:
         if np.isfinite(number):
             f["numbers"].add(int(number))
         if np.isfinite(a):
-            f["doors"].append((a - corner[0] - (area - 2 * TILE) / 2,
-                               b - corner[1] - (area - 2 * TILE) / 2))  # fmt: skip
+            f["doors"].append((a - corner[0], b - corner[1]))
         if np.isfinite(floors):
             f["floors"] = max(f["floors"], int(floors))
         if np.isfinite(use) and (f["use"] is None or f["use"] not in homes.HOMES):
@@ -468,23 +487,76 @@ def _firs(inventory, single, photo, ground, high, x, y, tall, dense, rng, area):
     return fir, explained
 
 
+def _meets(ring, x, y, size) -> bool:
+    """Does the frame of a ring touch a square?"""
+    return bool((ring.max(0) > (x, y)).all() and (ring.min(0) < (x + size, y + size)).all())
+
+
+def _low_way(blocks, foot, trees, route) -> tuple[np.ndarray, float]:
+    """A way around the middle, near the ground, that keeps clear of trees and houses, and how
+    far it keeps. route: where it should pass, as shares of 500 m."""
+    s, size = 1.0, 500.0
+    start, m = (blocks.area - size) / 2, round(size / s) + 1
+    k = start + np.arange(m) * s
+    solid = blocks.look(foot, *np.meshgrid(k, k), MASK, np.zeros((m, m), bool))
+    solid = solid | _discs((m, m), s, *(trees - start).T, np.full(len(trees), 0.6))
+    room = ndimage.distance_transform_edt(~solid) * s
+    cost = 1 + 60 * np.exp(-room / 2.0) + 500 * (room < 1.5)
+    stops = [(int(b * (m - 1)), int(a * (m - 1))) for a, b in (*route, route[0])]
+    stops = [min(((i, j) for i in range(max(0, p[0] - 12), min(m, p[0] + 13))
+                  for j in range(max(0, p[1] - 12), min(m, p[1] + 13))),
+                 key=lambda q, p=p: cost[q] * 3 + np.hypot(q[0] - p[0], q[1] - p[1]))
+             for p in stops]  # fmt: skip
+    smooth = ndimage.gaussian_filter1d(_route(cost, stops), 5, axis=0, mode="wrap")
+    clear = float(ndimage.map_coordinates(room, smooth.T, order=1).min())
+    return start + smooth[:, ::-1] * s, clear
+
+
+def _tiles(way, closed, area, ground):
+    """The fine tiles along a course; way: its gates, as course.line takes them."""
+    if not way:
+        return middle(area)
+    line = course.line(way, 4.0, closed)[:, [1, 0, 2]] + [area / 2, area / 2, 0]
+    return along(line, line[0, :2], ground, area) or middle(area)
+
+
+class Cancelled(Exception):
+    """Raised by ``progress`` to stop a build."""
+
+
 def make(store: swisstopo.Store, out: Path, east: float, north: float, title="", seed=1, sun=None,
-         area=AREA,
+         area=AREA, gates=None, closed=True,
          route=((0.5, 0.27), (0.68, 0.38), (0.63, 0.57), (0.47, 0.67), (0.34, 0.56), (0.38, 0.38)),
-         say=print) -> dict:  # fmt: skip
-    """Writes the landscape with its middle at (east, north); four fine tiles in the middle."""
+         say=print, progress=lambda share: None) -> dict:  # fmt: skip
+    """Writes the landscape with its middle at (east, north). It is fine along the course through
+    gates (``at``: north, east, up from the middle; ``heading``, ``tilt``), otherwise in the middle,
+    where a way near the ground is looked for. progress gets the share that is done, 0 to 1; what
+    it raises ends the work."""
     out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
-    mid, size = np.array([east, north], float), 2 * TILE
-    east, north = mid - size / 2  # from here on the corner of the fine part
-    corner = mid - area / 2
+    mid = np.array([east, north], float)
+    corner = mid - area / 2  # all places count from here
+    big = swisstopo.terrain(store, *corner, area, COARSE)
+    zero = float(big[big.shape[0] // 2, big.shape[1] // 2])
+    wide = lambda x, y, z: ndimage.map_coordinates(z, [y / COARSE, x / COARSE], order=1,
+                                                   mode="nearest")  # fmt: skip
+    blocks = Blocks(_tiles(gates, closed, area, lambda x, y: wide(x, y, big) - zero), area)
+    say(f"{len(blocks)} fine tiles")
     with ThreadPoolExecutor(8) as pool:
         jobs = {
-            "z": pool.submit(swisstopo.terrain, store, east, north, size, STEP),
-            "z2": pool.submit(swisstopo.terrain, store, *corner, area, COARSE),
+            **{
+                f"photo {k}": pool.submit(
+                    swisstopo.photo,
+                    store,
+                    *(corner + blocks.corner(k)),
+                    blocks.size,
+                    round(blocks.size / 0.1),
+                )
+                for k in range(len(blocks))
+            },
+            "z": pool.submit(swisstopo.terrain, store, *corner, area, STEP),
             "houses": pool.submit(swisstopo.houses, store, *corner, area),
             "trees": pool.submit(swisstopo.trees, store, *corner, area),
-            "photo": pool.submit(swisstopo.photo, store, east, north, size, 5000),
             "area": pool.submit(
                 swisstopo.photo, store, *corner, area, 2 * round(2048 * area / AREA)
             ),
@@ -511,6 +583,17 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
                 *corner,
                 area,
             ),
+            "habitat": pool.submit(
+                _asked,
+                say,
+                "the habitat map",
+                np.full((round(area / HABITAT),) * 2, -1, np.int8),
+                atlas.habitats,
+                store,
+                *corner,
+                area,
+                HABITAT,
+            ),
             "stones": pool.submit(
                 _asked,
                 say,
@@ -523,22 +606,27 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
                 STONES,
             ),
             "density": pool.submit(_density, store, corner, area),
-            "cover": pool.submit(cover.features, store, east, north, size, COVER),
             "cover2": pool.submit(cover.features, store, *corner, area, COVER),
             "rock2": pool.submit(_rock, store, corner, area),
             "conifers": pool.submit(cover.conifers, store, *corner, area, round(area / 10)),
-            "map": pool.submit(cover.drawn_map, store, east, north, size, round(size / MASK)),
             "surfaces": pool.submit(looks.surfaces, store, out),
             "models": pool.submit(looks.models, store, out),
             "leaves": pool.submit(looks.leaf_cards, store, out),
             "firs": pool.submit(looks.fir_cards, store, out),
             "surface": pool.submit(swisstopo.surface, store, *corner, area),
         }
-        got = {k: j.result() for k, j in jobs.items()}
+        got = {}
+        try:
+            for done, (k, j) in enumerate(jobs.items()):
+                got[k] = j.result()
+                progress(0.45 * (done + 1) / len(jobs))
+        except BaseException:
+            pool.shutdown(wait=True, cancel_futures=True)
+            raise
     give_back()
     say("downloaded and read")
-    z, big = got["z"], got["z2"]
-    zero = float(big[big.shape[0] // 2, big.shape[1] // 2])
+    del got["z"]  # only to have it at hand for the tiles
+    progress(0.45)
     # The whole area: what stands on the ground, the sun in the photo, kinds of ground.
     m = round(area / COARSE) + 1
     side = round(area / CELL)
@@ -567,16 +655,21 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
     photo4 = taken4.astype(np.float32)
     # Streets: how wide they are, the photo tells where no tree or house hides them.
     roads = streets.Streets(got["cover2"], area)
-    shift, per4 = (area - size) / 2, area / len(photo4)
-    close = _picture(got["photo"])
+    per4 = area / len(photo4)
+    pixels = round(blocks.size / PHOTO)
+
+    def near_photo(k):
+        im = Image.open(BytesIO(got.pop(f"photo {k}"))).convert("RGB")
+        return np.asarray(im.resize((pixels, pixels), Image.BOX))[::-1]
+
+    with ThreadPoolExecutor(4) as pool:
+        close = list(pool.map(near_photo, range(len(blocks))))
     covered = _blur(built, 1) + closure
     hidden = lambda x, y: look_up(covered, x, y, CELL) > 0.3
-    in_middle = lambda x, y: (np.minimum(x, y) > shift) & (np.maximum(x, y) < shift + size)
 
-    def seen_from_above(x, y, near=close, far=photo4):
-        c = look_up(far, x, y, per4).astype(np.float32)
-        ok = in_middle(x, y)
-        c[ok] = look_up(near, x[ok] - shift, y[ok] - shift, size / len(near))
+    def seen_from_above(x, y, near=close, step=PHOTO, cells=True):
+        c = look_up(photo4, x, y, per4).astype(np.float32)
+        c = blocks.look(near, x, y, step, c, cells=cells)
         c[(np.minimum(x, y) < 0) | (np.maximum(x, y) >= area)] = np.nan
         return c
 
@@ -618,7 +711,11 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
     else:
         hills = None
     near_ways = ramp(_blur(np.maximum(pair(built), way), 4), 0.05, 0.25)
-    kinds2 = filters.bare_kinds(photo2, slope2, closure2, got["rock2"], big, COARSE, near_ways)
+    mapped = _mapped(got["habitat"])
+    at_corner = np.minimum(np.arange(m) * COARSE / HABITAT, len(got["habitat"]) - 1).astype(int)
+    kinds2 = filters.bare_kinds(
+        photo2, slope2, closure2, got["rock2"], big, COARSE, near_ways,
+        {k: a[np.ix_(at_corner, at_corner)] for k, a in mapped.items()})  # fmt: skip
     stone, scree, soil, snow, made = kinds2
     bare = np.clip(stone + scree, 0, 1) * ~lake
     # Kinds of rock; those that cover next to nothing count as the most common one.
@@ -628,18 +725,20 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
     number = np.zeros(len(atlas.NAMES), np.uint8)
     number[common] = np.arange(len(common))
     (out / "stones.u8").write_bytes(number[got["stones"]].tobytes())
+    (out / "habitat.u8").write_bytes(atlas.nearest(got["habitat"]).tobytes())
     stone_kinds, colours = looks.stones(store, out, [atlas.NAMES[k] for k in common])
     got["surfaces"] |= colours
     usual_rock = atlas.ROCKS[atlas.NAMES[main]][1]
     say("rock: " + ", ".join(f"{100 * share[k]:.0f} % {atlas.NAMES[k]}" for k in common))
-    fixed = filters.unstretched(photo2, slope2, bare, closure2, stone, COARSE, usual_rock)
+    last = filters.rock_colour(photo2, slope2, bare, closure2, usual_rock)
+    fixed = filters.unstretched(photo2, slope2, bare, closure2, stone, COARSE, last)
     need = np.maximum(
         ramp(np.sqrt(1 + slope2**2), 1.4, 2.0) * (1 - ramp(closure2, 0.3, 0.7)), stone
     )
     need *= ramp(np.sqrt(1 + slope2**2), 1.2, 1.4)
     pixels4 = len(photo4)
     wide4 = lambda a: _grown(a, pixels4)
-    walls = filters.own_look(
+    walls, tint = filters.own_look(
         photo4, taken4, wide4(fixed), wide4(stone), wide4(closure2), area / len(photo4), usual_rock
     )
     walls -= photo4
@@ -658,56 +757,87 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
         ("rock", "scree", "soil", "snow", "woods"), (stone, scree, soil, snow, closure2),
         strict=True)))  # fmt: skip
     got["skies"] = skies.make(store, out, np.array(sun))
-    # Values of the area at the fine grid of kinds, and the photo without shadows of mountains.
-    n = round(size / MASK) + 1
-    fine = lambda a, order=1: ndimage.map_coordinates(a, np.meshgrid(
-        (np.arange(n) * MASK + north - corner[1]) / COARSE,
-        (np.arange(n) * MASK + east - corner[0]) / COARSE, indexing="ij"), order=order)  # fmt: skip
-    photo = np.asarray(Image.open(BytesIO(got["photo"])).convert("RGB").resize((n, n)))[::-1]
-    sunny = photo.astype(np.float32)  # without shadows of the mountains
-    if hills is not None:
-        hills = np.dstack([fine(v) for v in np.moveaxis(hills, 2, 0)])
-        sunny = filters.relit(sunny, hills, air, MASK)
-    gx, gy = np.meshgrid(np.arange(n) * MASK, np.arange(n) * MASK)
-    stands = look_up(high, gx + shift, gy + shift, CELL)
-    cover_ = np.clip(look_up(closure, gx + shift, gy + shift, CELL), 0, 1)
-    cover_ = _blur(cover_, 1.0 / MASK)
-    slope = np.hypot(*filters.slopes(z, STEP))
-    slope = ndimage.zoom(slope, (n / z.shape[0], n / z.shape[1]), order=1)
-    drawing = ndimage.zoom(cover.rock(got["map"]).astype(float), n / round(size / MASK), order=1)
-    drawing = np.pad(drawing, ((0, n - drawing.shape[0]), (0, n - drawing.shape[1])), mode="edge")
-    altitude = ndimage.zoom(z, (n / z.shape[0], n / z.shape[1]), order=1)
-    fine_kinds = filters.bare_kinds(sunny, slope, cover_, drawing, altitude, MASK, fine(near_ways))
-    k = np.arange(n) * MASK + shift
-    edge_far = to_edge(*np.meshgrid(k, k))
-    lanes = np.clip(edge_far + 0.5, 0, 1)
-    z = filters.smooth_woods(z, STEP, (cover_ * (1 - lanes))[::2, ::2])
-    z = z + filters.rougher(z, STEP, (fine_kinds[0] * (1 - lanes))[::2, ::2], east, north, seed)
-    # At its rim the fine terrain passes into the coarse one, so that there is no step.
-    k = np.arange(z.shape[0]) * STEP
-    at = [(k + north - corner[1]) / COARSE, (k + east - corner[0]) / COARSE]
-    rough = ndimage.map_coordinates(big, np.meshgrid(*at, indexing="ij"), order=1)
-    rim = np.minimum(k, size - k)
-    w = np.clip(np.minimum(rim[:, None], rim[None]) / 6, 0, 1)
-    z = w * z + (1 - w) * rough
-    k = np.arange(z.shape[0]) * STEP + shift
-    z = roads.levelled(z, to_edge(*np.meshgrid(k, k)), np.array([shift, shift]), STEP)
-    ground = lambda x, y: ndimage.map_coordinates(z, [y / STEP, x / STEP], order=1, mode="nearest")
-    wide = lambda x, y: ndimage.map_coordinates(  # x, y from the corner of the fine part
-        big, [(y + north - corner[1]) / COARSE, (x + east - corner[0]) / COARSE],
-        order=1, mode="nearest")  # fmt: skip
+    progress(0.6)
+    # The fine tiles: terrain, kinds of ground, and the photo without shadows of mountains. What is
+    # taken from a whole picture (usual colours, how rough rock is) is the same for all of them.
+    n = round(blocks.size / MASK) + 1
+    fine = lambda a, k: wide(*blocks.places(k, MASK), a)
+    byte = lambda a: np.clip(a * 255 + 0.5, 0, 255).astype(np.uint8)
+
+    def around(k):
+        """What is already known of a block from the whole area."""
+        at = blocks.places(k, MASK)
+        cover_ = _blur(np.clip(look_up(closure, *at, CELL), 0, 1), 1.0 / MASK)
+        return at, look_up(high, *at, CELL), cover_, to_edge(*at)
+
+    def sunny_(k):  # without shadows of the mountains
+        im = Image.fromarray(close[k]).resize((n, n))
+        photo = np.asarray(im)
+        sunny = photo.astype(np.float32)
+        if hills is not None:
+            gain = np.dstack([fine(v, k) for v in np.moveaxis(hills, 2, 0)])
+            sunny = filters.relit(sunny, gain, air, MASK)
+        return photo, np.clip(sunny + 0.5, 0, 255).astype(np.uint8)
+
+    # The ground where the photo shows none: under woods its colour comes from far away.
+    things2 = (closure2 > 0.2) | (pair(high) > 2) | pair(built).astype(bool)
+    light2 = photo2 @ filters.LUM
+    free = (~things2 & ~lake & (way < 0.3)).astype(np.float32)
+    usual = _blur(light2 * free, 6) / np.maximum(_blur(free, 6), 0.02)
+    hidden2 = ndimage.binary_dilation(things2, iterations=2) | (light2 < 0.84 * usual)
+    hidden2 |= stone > 0.5
+    under_woods = _filled(photo2, hidden2 & ~lake, lake | (way > 0.3), (2, 5, 15, 40, 120))
+
+    def first(k):
+        z = swisstopo.terrain(store, *(corner + blocks.corner(k)), blocks.size, STEP)
+        at, _, cover_, edge = around(k)
+        bigger = lambda a: ndimage.zoom(a, n / len(a), order=1)
+        slope = bigger(np.hypot(*filters.slopes(z, STEP)))
+        _, sunny = sunny_(k)
+        found = filters.bare_kinds(
+            sunny.astype(np.float32), slope, cover_, np.clip(fine(got["rock2"], k), 0, 1),
+            bigger(z), MASK, fine(near_ways, k),
+            {name: look_up(a, *at, HABITAT) for name, a in mapped.items()})  # fmt: skip
+        free = 1 - np.clip(edge + 0.5, 0, 1)
+        z = filters.smooth_woods(z, STEP, (cover_ * free)[::2, ::2])
+        rock = (found[0] * free)[::2, ::2]
+        own = filters.roughness(z, STEP, rock)
+        return z, rock, own, (rock > 0.6).sum(), sunny, [byte(a) for a in found]
+
+    with ThreadPoolExecutor(3) as pool:
+        made_first = list(pool.map(first, range(len(blocks))))
+    progress(0.7)
+    weight = np.array([v[3] * (v[2][0] > 0) for v in made_first], float)
+    like = (0.0, 0.5)
+    if weight.sum():
+        like = tuple(np.average([v[2] for v in made_first], axis=0, weights=weight))
+
+    def second(k):
+        z, rock = made_first[k][:2]
+        x0, y0 = blocks.corner(k)
+        z = z + filters.rougher(z, STEP, rock, corner[0] + x0, corner[1] + y0, seed, like)
+        # At the rim the fine terrain passes into the coarse one, so that there is no step.
+        at = blocks.places(k, STEP)
+        w = np.clip(blocks.rim(k, STEP) / 6, 0, 1)
+        z = w * z + (1 - w) * wide(*at, big)
+        return roads.levelled(z, to_edge(*at), np.array([x0, y0]), STEP)
+
+    with ThreadPoolExecutor(3) as pool:
+        z = list(pool.map(second, range(len(blocks))))
+    sunny, fine_kinds = [v[4] for v in made_first], [v[5] for v in made_first]
+    made_first = None
+    give_back()
+    progress(0.75)
+
+    def ground(x, y):
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        return blocks.look(z, x, y, STEP, wide(x, y, big), smooth=True)
 
     # Houses: walls and roofs are real, the register knows doors and storeys of many.
-    local = np.array([east, north, 0.0])
+    local = np.array([*corner, 0.0])
     mesh, rest, prints, table = Mesh(), Mesh(), [], []
-    level = lambda x, y: np.where(
-        (np.minimum(x, y) > 0) & (np.maximum(x, y) < size),
-        ground(np.asarray(x, float), np.asarray(y, float)),
-        wide(np.asarray(x, float), np.asarray(y, float)),
-    )
-    here = lambda find: find and (lambda x, y: _moved(find(x + shift, y + shift), -shift))
-    other = lambda x, y, own: _other(tops, owner, x + shift, y + shift, own)
-    around = homes.Around(level, here(roads.nearest(True)), here(roads.nearest(False)), other)
+    other = lambda x, y, own: _other(tops, owner, x, y, own)
+    street = homes.Around(ground, roads.nearest(True), roads.nearest(False), other)
     dense, facts = got["density"], _facts(got["register"], owner, corner, area)
     counts = {
         "doors": 0,
@@ -728,17 +858,17 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
         if np.abs(c[:, :2] - mid).max() >= area / 2:
             continue
         q = c - local
-        near = (q[:, :2].max(0) > 0).all() and (q[:, :2].min(0) < size).all()
+        near = (blocks.which(q[:, 0], q[:, 1]) >= 0).any()
         middle = (c[:, :2].min(0) + c[:, :2].max(0)) / 2 - corner
         d = float(look_up(dense, middle[0], middle[1], DENSE))
         one, known = {**h, "tris": h["tris"] - local}, facts.get(h["id"], {})
         roof = _roof_colour(photo_roofs, h, corner, light, area)
-        p = homes.plan(one, known, d, around, rng, roof)
+        p = homes.plan(one, known, d, street, rng, roof)
         if h["id"] in panels:
             p.panels, _, p.panels_from = panels[h["id"]]
             for g in p.panels:
                 g.plane.origin = g.plane.origin - local
-        homes.build(mesh if near else rest, one, p, near, level, around.other)
+        homes.build(mesh if near else rest, one, p, near, ground, other)
         if near:
             rest.house += 1
             prints.append(one["tris"][..., :2])
@@ -752,12 +882,19 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
     say(f"{len(table)} houses: " + ", ".join(f"{v} {k}" for k, v in counts.items()))
     meshes = {}
     for name, m in (("houses", mesh), ("around", rest)):
-        row = m.rows([size / 2, size / 2, zero])
+        row = m.rows([area / 2, area / 2, zero])
         format.raw(out / f"{name}.f32", row)
         meshes[name] = {"file": f"{name}.f32", "count": len(row), "columns": format.CORNERS,
                         "solid": True}  # fmt: skip
     table = np.array(table or np.zeros((0, len(format.STYLES))))
     format.raw(out / "styles.f32", table)
+
+    # Masts and cables: places and heights are real.
+    masts, cables = _asked(
+        say, "the map of obstacles", (np.zeros((0, 8)), np.zeros((0, 9))), obstacles.find,
+        store, corner, area, lambda x, y: wide(x, y, big),
+        lambda x, y: look_up(built, x, y, CELL), say)  # fmt: skip
+    say(f"{len(masts)} masts, {len(cables)} cables")
 
     # Trees: places and heights are real; those that the list lacks come from the surface model.
     listed = got["trees"]
@@ -769,33 +906,39 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
     say(f"{len(new)} trees more in the surface model than in the list of {len(listed)}")
     if len(new) > MORE_TREES:  # rather those that one sees: high ones
         new = new[np.argsort(-new[:, 2] * rng.uniform(0.6, 1, len(new)))[:MORE_TREES]]
-    place = np.vstack([known, new[:, :2]]) - shift
+    place = np.vstack([known, new[:, :2]])
     x, y, high_ = place[:, 0], place[:, 1], np.r_[tall, new[:, 2]]
-    inside = (x > 0) & (y > 0) & (x < size) & (y < size)
-    foot = np.zeros((n, n), bool)
-    for p in prints:
-        lo, hi = p.min((0, 1)) - 1, p.max((0, 1)) + 1
-        sel = (gx >= lo[0]) & (gx <= hi[0]) & (gy >= lo[1]) & (gy <= hi[1])
-        if sel.any():
+    inside = blocks.which(x, y) >= 0
+
+    def foot_(k):  # where houses stand
+        gx, gy = blocks.places(k, MASK)
+        foot, low = np.zeros((n, n), bool), blocks.corner(k)
+        for p in prints:
+            lo, hi = p.min((0, 1)) - 1, p.max((0, 1)) + 1
+            if (hi < low).any() or (lo > low + blocks.size).any():
+                continue
+            sel = (gx >= lo[0]) & (gx <= hi[0]) & (gy >= lo[1]) & (gy <= hi[1])
             foot[sel] |= in_triangles(np.stack([gx[sel], gy[sel]], 1), p)
-    at = lambda a, x, y: a[np.clip((y / MASK).round().astype(int), 0, n - 1),
-                           np.clip((x / MASK).round().astype(int), 0, n - 1)]  # fmt: skip
-    keep = ~(inside & at(ndimage.binary_dilation(foot, iterations=4), x, y)) & (high_ > 2.5)
-    keep &= to_edge(x + shift, y + shift) < 0.2  # nothing grows on a street
-    keep &= ~look_up(ndimage.binary_erosion(built, iterations=2), x + shift, y + shift, CELL)
+        return foot
+
+    with ThreadPoolExecutor(4) as pool:
+        foot = list(pool.map(foot_, range(len(blocks))))
+    near_house = [ndimage.binary_dilation(a, iterations=4) for a in foot]
+    keep = ~blocks.look(near_house, x, y, MASK, np.zeros(len(x), bool)) & (high_ > 2.5)
+    keep &= to_edge(x, y) < 0.2  # nothing grows on a street
+    keep &= ~look_up(ndimage.binary_erosion(built, iterations=2), x, y, CELL)
     x, y, tall, inside = x[keep], y[keep], high_[keep], inside[keep]
-    # x and y are measured from the corner of the fine part.
-    cell = lambda v, m: np.clip(((v + shift) / m).astype(int), 0, round(area / m) - 1)
-    ax, ay, xy = x + shift, y + shift, np.stack([x, y], 1)
-    dense = look_up(closure, ax, ay, CELL) > 0.35
+    cell = lambda v, m: np.clip((v / m).astype(int), 0, round(area / m) - 1)
+    xy = np.stack([x, y], 1)
+    dense = look_up(closure, x, y, CELL) > 0.35
     fir, explained = _firs(
         got["conifers"],
         got["single"] - [*corner, 0, 0],
         photo4,
         big,
         high,
-        ax,
-        ay,
+        x,
+        y,
         tall,
         dense,
         rng,
@@ -807,85 +950,120 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
         "of the forest inventory"
     )
 
-    # Ground: the photo without what stands on it, and what kind of ground it is.
-    c = sunny.astype(np.float32)
-    bright, sat = c.mean(2), np.ptp(c, axis=2) / np.maximum(c.max(2), 1)
-    single = inside & ~dense
-    crown = _discs((n, n), MASK, x[single], y[single], 0.32 * tall[single] + 1.2)
-    # In the photo the crowns reach a little beyond their trunks. Clearings show the real ground.
-    under = ndimage.binary_dilation((cover_ > 0.3) | (stands > 2), iterations=round(2 / MASK))
-    # Ground of the woods: where the crowns close, wherever the map draws its border.
-    mapped = _drawn(n, MASK, _areas(got["cover"], "landcover", {"wood"}))
-    forest = np.maximum(
-        ramp(cover_, 0.45, 0.8), _blur(mapped, 1.5 / MASK) * ramp(cover_, 0.1, 0.45)
-    ) * look_up(filters.among_trees(closure, CELL), gx + shift, gy + shift, CELL)
-    soft = _blur(bright, 1.5)
-    meadow = ~under & (bright > 70)
-    usual = _blur(np.where(meadow, bright, 0.0), 50)
-    usual /= np.maximum(_blur(meadow.astype(float), 50), 0.02)
-    dark = ndimage.binary_dilation((soft < 0.84 * usual) | (soft < 62), iterations=7)
-    grey = _blur(((sat < 0.2) & (bright > 105)).astype(float), 1.6) > 0.5
-    label, m = ndimage.label(grey & ~foot & ~crown)
-    sizes = ndimage.sum(np.ones_like(label), label, np.arange(m + 1))
-    drawn = edge_far > 0
-    near_way = ndimage.binary_dilation(drawn | foot, iterations=round(6 / MASK))
-    path = drawn | ((sizes[label] > 25 / MASK**2) & (label > 0) & near_way)
-    odd = path & (dark | (sat > 0.25))  # a tree above the lane, or grass beside it
-    bad = (crown | ndimage.binary_dilation(foot, iterations=6) | dark | under) & (~path | odd)
-    wet = _drawn(n, MASK, _areas(got["cover"], "water", {"lake", "river", "pool"}))
-    bad &= ~wet  # water is dark too
-    clean = _filled(c, bad, ndimage.binary_dilation(path | wet, iterations=4))
-    clean[odd] = 0.35 * clean[odd] + 0.65 * np.array([150.0, 146.0, 136.0])
-    rock, scree_, soil_, snow_, made_ = (a * ~wet for a in fine_kinds)
-    even = filters.unstretched(
-        clean, slope, np.clip(rock + scree_, 0, 1) * ~bad, cover_, rock, MASK, usual_rock
-    )
-    walls = filters.own_look(sunny, photo, even, rock, cover_, MASK, usual_rock)
-    clean = even + (walls - even) * (rock * ramp(np.sqrt(1 + slope**2), 1.2, 1.6))[..., None]
+    progress(0.82)
 
-    path_soft = _blur(path.astype(float), 1.5)
-    rock = rock * (1 - path_soft)
-    bare = np.clip(rock + scree_ + soil_ + snow_ + made_, 0, 1)
-    grass = ~wet * (1 - path_soft) * (1 - bare) * ~ndimage.binary_dilation(foot, iterations=2)
-    kinds = [grass, np.maximum(path_soft, made_), forest * (1 - path_soft), rock]
-    covers = [scree_ * (1 - path_soft), soil_ * (1 - path_soft), snow_, 1 - cover_]
-    pixels = round(size / PHOTO)
-    full = Image.open(BytesIO(got["photo"])).convert("RGB").resize((pixels, pixels), Image.BOX)
-    full = np.asarray(full).astype(np.float32)
-    if hills is not None:
-        full = filters.relit(full[::-1], _grown(hills, pixels), air, PHOTO)[::-1]
-    swap = _blur((np.abs(clean - c).max(2) > 1).astype(float), 1)[::-1]
-    up = lambda a: np.asarray(Image.fromarray(a).resize((pixels, pixels), Image.BILINEAR))
-    w = (up((swap * 255).astype(np.uint8)) / 255.0)[..., None]
-
-    fresh = (full * (1 - w) + up(np.clip(clean[::-1], 0, 255).astype(np.uint8)) * w)[::-1]
     # Streets in their own colour, without cars and shadows.
-    surface = roads.colours(
-        lambda x, y, near=sunny, far=photo4: seen_from_above(x, y, near, far), hidden
-    )
-    k = (np.arange(pixels) + 0.5) * PHOTO + shift
-    edge = to_edge(*np.meshgrid(k, k))
-    done = graded(roads.painted(fresh, edge, surface, (shift, shift), PHOTO))
+    surface = roads.colours(lambda x, y: seen_from_above(x, y, sunny, MASK, False), hidden)
+    woods = _areas(got["cover2"], "landcover", {"wood"})
+    waters = _areas(got["cover2"], "water", {"lake", "river", "pool"})
+    shady = filters.among_trees(closure, CELL)
+    single = ~dense
+
+    def ground_of(k):
+        """The ground of a tile: the photo without what stands on it, and its kinds. Writes it;
+        returns where boulders, ferns and bushes may be, and what stands in the way."""
+        at, stands, cover_, edge_far = around(k)
+        x0, y0 = blocks.corner(k)
+        slope = ndimage.zoom(np.hypot(*filters.slopes(z[k], STEP)), n / len(z[k]), order=1)
+        photo, c = sunny_(k)
+        c = c.astype(np.float32)
+        bright, sat = c.mean(2), np.ptp(c, axis=2) / np.maximum(c.max(2), 1)
+        mine = single & (np.abs(xy - [x0, y0] - blocks.size / 2).max(1) < blocks.size / 2 + 15)
+        crown = _discs((n, n), MASK, x[mine] - x0, y[mine] - y0, 0.32 * tall[mine] + 1.2)
+        # In the photo the crowns reach a little beyond their trunks. Clearings show the real
+        # ground.
+        under = ndimage.binary_dilation((cover_ > 0.3) | (stands > 2), iterations=round(2 / MASK))
+        # Ground of the woods: where the crowns close, wherever the map draws its border.
+        meets = lambda rings: _meets(rings[0], x0, y0, blocks.size)
+        here = lambda areas: _drawn(
+            n, MASK, [[r - [x0, y0] for r in rings] for rings in areas if meets(rings)]
+        )
+        forest = np.maximum(
+            ramp(cover_, 0.45, 0.8), _blur(here(woods), 1.5 / MASK) * ramp(cover_, 0.1, 0.45)
+        ) * look_up(shady, *at, CELL)
+        soft = _blur(bright, 1.5)
+        meadow = ~under & (bright > 70)
+        usual = _blur(np.where(meadow, bright, 0.0), 50)
+        usual /= np.maximum(_blur(meadow.astype(float), 50), 0.02)
+        dark = ndimage.binary_dilation((soft < 0.84 * usual) | (soft < 62), iterations=7)
+        grey = _blur(((sat < 0.2) & (bright > 105)).astype(float), 1.6) > 0.5
+        label, m = ndimage.label(grey & ~foot[k] & ~crown)
+        sizes = ndimage.sum(np.ones_like(label), label, np.arange(m + 1))
+        drawn = edge_far > 0
+        near_way = ndimage.binary_dilation(drawn | foot[k], iterations=round(6 / MASK))
+        path = drawn | ((sizes[label] > 25 / MASK**2) & (label > 0) & near_way)
+        odd = path & (dark | (sat > 0.25))  # a tree above the lane, or grass beside it
+        bad = (crown | ndimage.binary_dilation(foot[k], iterations=6) | dark | under) & (
+            ~path | odd
+        )
+        wet = here(waters)
+        bad &= ~wet  # water is dark too
+        far = np.dstack([fine(v, k) for v in np.moveaxis(under_woods, 2, 0)])
+        clean = _filled(c, bad, ndimage.binary_dilation(path | wet, iterations=4), (4, 12, 32), far)
+        clean[odd] = 0.35 * clean[odd] + 0.65 * np.array([150.0, 146.0, 136.0])
+        rock, scree_, soil_, snow_, made_ = (a * (~wet / 255.0) for a in fine_kinds[k])
+        even = filters.unstretched(
+            clean, slope, np.clip(rock + scree_, 0, 1) * ~bad, cover_, rock, MASK, last
+        )
+        walls, _ = filters.own_look(c, photo, even, rock, cover_, MASK, usual_rock, tint)
+        clean = even + (walls - even) * (rock * ramp(np.sqrt(1 + slope**2), 1.2, 1.6))[..., None]
+
+        path_soft = _blur(path.astype(float), 1.5)
+        rock = rock * (1 - path_soft)
+        bare = np.clip(rock + scree_ + soil_ + snow_ + made_, 0, 1)
+        grass = ~wet * (1 - path_soft) * (1 - bare) * ~ndimage.binary_dilation(
+            foot[k], iterations=2)  # fmt: skip
+        kinds = [grass, np.maximum(path_soft, made_), forest * (1 - path_soft), rock]
+        covers = [scree_ * (1 - path_soft), soil_ * (1 - path_soft), snow_, 1 - cover_]
+        full = close[k].astype(np.float32)
+        if hills is not None:
+            gain = np.dstack([fine(v, k) for v in np.moveaxis(hills, 2, 0)])
+            full = filters.relit(full, _grown(gain, pixels), air, PHOTO)
+        w = _grown(_blur((np.abs(clean - c).max(2) > 1).astype(float), 1), pixels)[..., None]
+        fresh = full * (1 - w) + _grown(np.clip(clean, 0, 255), pixels) * w
+        edge = to_edge(*blocks.places(k, PHOTO, cells=True))
+        done = graded(roads.painted(fresh, edge, surface, (x0, y0), PHOTO))
+
+        i, j = blocks.tiles[k]
+        name = f"tile_{i}_{j}"
+        tile = lambda of: _kinds(*(blocks.inner(a, MASK) for a in of))
+        (out / f"{name}.u8").write_bytes(tile(kinds))
+        (out / f"{name}_c.u8").write_bytes(tile(covers))
+        _save(blocks.inner(done, PHOTO, 0), out / f"{name}.jpg", 91)
+
+        # Boulders and undergrowth, as many as their ground is large. Bushes stand where the
+        # surface model shows low growth.
+        bushy = look_up(mapped["bushes"], *at, HABITAT)
+        free = ~foot[k] & (path_soft < 0.1) & ~wet
+        low_growth = free * ramp(stands, 0.5, 0.9) * (stands < 4) * (1 - bare) * (slope < 1.6)
+        edge = np.clip(1 - np.abs(forest - 0.35) / 0.35, 0, 1) * (cover_ > 0.05)
+        gaps = forest * ramp(1 - cover_, 0.05, 0.4)
+        likely = {
+            "rock": free * (scree_ + 0.4 * rock + 0.03 * forest + 0.002),
+            "fern": free * (gaps + 0.35 * forest + 0.3 * edge) + 1e-9,
+            "shrub": low_growth
+            + free * (0.15 * edge + 0.03 * forest + 0.6 * bushy * (1 - bare))
+            + 1e-9,
+        }
+        small = lambda a: blocks.inner(a, MASK, 0).astype(np.float32)
+        return {k: small(a) for k, a in likely.items()}, small(stands)
+
+    with ThreadPoolExecutor(3) as pool:
+        growth = []
+        for k, one in enumerate(pool.map(ground_of, range(len(blocks)))):
+            growth.append(one)
+            progress(0.82 + 0.1 * (k + 1) / len(blocks))
     k = (np.arange(len(photo4)) + 0.5) * per4
     edge = to_edge(*np.meshgrid(k, k))
     photo4 = _cleared(photo4, high, built, closure, edge, lake, area)
     photo4 = roads.painted(photo4, edge, surface, (0, 0), per4)
-
-    # Cut into tiles.
-    per = lambda step: round(TILE / step)
-    tiles, half = [], round(area / TILE / 2)
-    for i in range(2):
-        for j in range(2):
-            name = f"tile_{half - 1 + j}_{half - 1 + i}"
-            part = lambda a, m, i=i, j=j, over=1: a[i * m : (i + 1) * m + over,
-                                                    j * m : (j + 1) * m + over]  # fmt: skip
-            format.raw(out / f"{name}.f32", part(z, per(STEP)) - zero)
-            (out / f"{name}.u8").write_bytes(_kinds(*(part(a, per(MASK)) for a in kinds)))
-            (out / f"{name}_c.u8").write_bytes(_kinds(*(part(a, per(MASK)) for a in covers)))
-            _save(part(done, per(PHOTO), over=0), out / f"{name}.jpg", 91)
-            tiles.append({"at": [half - 1 + j, half - 1 + i], "heights": f"{name}.f32",
-                          "ground": f"{name}.u8", "cover": f"{name}_c.u8", "photo": f"{name}.jpg"})  # fmt: skip  # noqa: E501
-    del full, sunny, photo, even, walls, clean, done, swap
+    tiles = []
+    for (i, j), a in zip(blocks.tiles, blocks.join(z, STEP), strict=True):
+        name = f"tile_{i}_{j}"
+        format.raw(out / f"{name}.f32", a - zero)
+        tiles.append({"at": [i, j], "heights": f"{name}.f32", "ground": f"{name}.u8",
+                      "cover": f"{name}_c.u8", "photo": f"{name}.jpg"})  # fmt: skip
+    sunny = close = None
     give_back()
 
     # The whole area, coarse.
@@ -908,23 +1086,20 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
     # Trees: which shape, how wide, how turned. All of it is in the file, because trees are solid.
     drowned = shore[cell(y, COARSE), cell(x, COARSE)] > 0.5
     x, y, tall, inside, fir = (a[~drowned] for a in (x, y, tall, inside, fir))
-    ax, ay, xy = x + shift, y + shift, np.stack([x, y], 1)
+    xy = np.stack([x, y], 1)
     # The foot is where the data have the tree; on steep ground its upright part stands off.
-    in_fine = np.clip(x, 0, size), np.clip(y, 0, size)
-    foot_up = np.where(inside, ground(*in_fine), wide(x, y)) - zero
-    lean = []
-    soft = (_blur(z, 2 / STEP), STEP), (_blur(big, 2 / COARSE), COARSE)
-    for a, b in zip(*(filters.slopes(*v) for v in soft), strict=True):
-        at = [in_fine[1] / STEP, in_fine[0] / STEP], [ay / COARSE, ax / COARSE]
-        a, b = (ndimage.map_coordinates(v, k, order=1, mode="nearest")
-                for v, k in zip((a, b), at, strict=True))  # fmt: skip
-        lean.append(np.where(inside, a, b))
+    foot_up = ground(x, y) - zero
+    near = lambda a: wide(x, y, a)
+    fine_slopes = [filters.slopes(_blur(a, 2 / STEP), STEP) for a in z]
+    lean = [
+        blocks.look([v[i] for v in fine_slopes], x, y, STEP, near(a), smooth=True)
+        for i, a in enumerate(filters.slopes(_blur(big, 2 / COARSE), COARSE))
+    ]
     tall, stem = filters.on_steep_ground(tall, *lean)
     pick, turn, w = rng.random((3, len(x)))
     kind = np.where(fir, 8, np.where(tall > 13, 0, 4)) + (4 * pick).astype(int)
     # Conifers in the open are weather-beaten: crooked, with gaps, wide to the lee. Their heights
     # are measured, so they are low already.
-    near = lambda a: ndimage.map_coordinates(a, [ay / COARSE, ax / COARSE], order=1, mode="nearest")
     above = big - _blur(big, 40 / COARSE)
     risk = filters.exposure(xy, near(big), near(above), np.hypot(*lean), near(stone + scree))
     chance, sort, gust = np.random.default_rng(seed + 2).random((3, len(x)))
@@ -935,10 +1110,10 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
     usual = np.where(fir, 0.18, np.where(kind < 4, 0.33, 0.42))
     broad = filters.crown_width(xy, tall, usual) * (0.9 + 0.2 * w)
     broad = np.where(worn, np.clip(broad, 1.0, 1.3), broad)
-    tone, warm = filters.tones(photo4, ax, ay, area / len(photo4), tall, xy)
+    tone, warm = filters.tones(photo4, x, y, area / len(photo4), tall, xy)
     trunk = np.where((kind > 3) & (kind < 8), 0.023, 0.015) * tall * broad
     crown = usual * tall * broad
-    axis = np.clip(xy - size / 2 - stem[:, :2], -area / 2, area / 2)
+    axis = np.clip(xy - area / 2 - stem[:, :2], -area / 2, area / 2)
     rows = np.column_stack([axis, foot_up, tall, kind, 2 * np.pi * turn,
                             broad, trunk, crown, tone, warm])  # fmt: skip
     format.raw(out / "trees.f32", rows)
@@ -946,6 +1121,13 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
         "styles": {"file": "styles.f32", "count": len(table), "columns": format.STYLES},
         "trees": {"file": "trees.f32", "count": len(rows), "columns": format.TREES},
     }
+    for name, a, columns in (
+        ("masts", masts, format.MASTS),
+        ("cables", cables, format.CABLES),
+    ):
+        a = a - format.origin(columns, area / 2, zero)
+        format.raw(out / f"{name}.f32", a)
+        tables[name] = {"file": f"{name}.f32", "count": len(a), "columns": columns}
     bent = np.flatnonzero(np.hypot(stem[:, 0], stem[:, 1]) > 0.05)
     format.raw(out / "stems.f32", np.column_stack([bent, stem[bent]]))
     tables["stems"] = {"file": "stems.f32", "count": len(bent), "columns": format.STEMS}
@@ -956,7 +1138,7 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
     for name in ("leaves", "fir"):
         a = np.asarray(Image.open(out / f"{name}.png").resize((256, 128))).astype(float)
         leaf[name] = ((a[a[..., 3] > 128][:, :3] / 255) ** 2.2).mean(0)
-    seen = look_up(graded(photo4), ax, ay, area / len(photo4))
+    seen = look_up(graded(photo4), x, y, area / len(photo4))
     tree_kinds = []
     for k in TREE_KINDS:
         like = seen[(fir if k["shape"] == "fir" else ~fir) & (tall > 8)]
@@ -967,85 +1149,56 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
         f"needles {TREE_KINDS[8]['tint']} -> {tree_kinds[8]['tint']}"
     )
 
-    # Boulders and undergrowth, as many as their ground is large. Bushes stand where the surface
-    # model shows low growth.
-    free = ~foot & (path_soft < 0.1) & ~wet
-    low_growth = free * ramp(stands, 0.5, 0.9) * (stands < 4) * (1 - bare) * (slope < 1.6)
-    edge = np.clip(1 - np.abs(forest - 0.35) / 0.35, 0, 1) * (cover_ > 0.05)
-    gaps = forest * ramp(1 - cover_, 0.05, 0.4)
-    for name, each, most, weight, (low, top), tilt in (
-        (
-            "rock",
-            0.012,
-            5000,
-            free * (scree_ + 0.4 * rock + 0.03 * forest + 0.002),
-            (0.35, 2.2),
-            0.5,
-        ),
-        ("fern", 0.06, 5000, free * (gaps + 0.35 * forest + 0.3 * edge) + 1e-9, (0.5, 0.9), 0.0),
-        (
-            "shrub",
-            0.1,
-            12000,
-            low_growth + free * (0.15 * edge + 0.03 * forest) + 1e-9,
-            (0.8, 1.7),
-            0,
-        ),
+    # Boulders and undergrowth. The more ground is fine, the more there may be.
+    more = np.clip(len(blocks) * TILE**2 / 0.25e6, 0.5, 3)
+    stands = np.stack([v[1] for v in growth])
+    for name, each, most, (low, top), tilt in (
+        ("rock", 0.012, 5000, (0.35, 2.2), 0.5),
+        ("fern", 0.06, 5000, (0.5, 0.9), 0.0),
+        ("shrub", 0.1, 12000, (0.8, 1.7), 0),
     ):
-        count = int(np.clip(each * weight.sum() * MASK**2, 50, most))
-        i, j = np.unravel_index(
-            rng.choice(weight.size, count, p=weight.ravel() / weight.sum()), weight.shape
-        )
-        px, py = j * MASK, i * MASK
+        weight = np.stack([v[0][name] for v in growth]).astype(float)
+        count = int(np.clip(each * weight.sum() * MASK**2, 50, more * most))
+        at = np.searchsorted(np.cumsum(weight), np.sort(rng.random(count)) * weight.sum())
+        b, i, j = np.unravel_index(np.minimum(at, weight.size - 1), weight.shape)
+        foot_x, foot_y = np.array(blocks.tiles)[b].T * TILE
+        px, py = foot_x + j * MASK, foot_y + i * MASK
         big_ = low + (top - low) * rng.random(count) ** 2.5
         if name == "shrub":  # the real height where there is one
-            real = stands[i, j]
+            real = stands[b, i, j]
             big_ = np.where((real > 0.5) & (real < 4), np.clip(real, 0.6, 3), big_)
         up_ = ground(px, py) - zero - (0.15 * big_ if name == "rock" else 0.03)
-        a = np.column_stack(
-            [
-                px - size / 2,
-                py - size / 2,
-                up_,
-                big_,
-                2 * np.pi * rng.random(count),
-                tilt * (2 * rng.random(count) - 1),
-            ]
-        )
+        a = np.column_stack([px - area / 2, py - area / 2, up_, big_,
+                             2 * np.pi * rng.random(count), tilt * (2 * rng.random(count) - 1)])  # fmt: skip  # noqa: E501
         format.raw(out / f"{name}.f32", a)
         tables[name] = {"file": f"{name}.f32", "count": count, "columns": format.THINGS}
         got["models"][name] |= {"file": f"m_{name}.bin", "picture": f"m_{name}.png",
                                 "solid": name == "rock"}  # fmt: skip
+    del growth, stands
+    progress(0.95)
 
-    # A way through at low height that keeps clear of trees and houses.
-    s = 1.0
-    m = round(size / s) + 1
-    trunk = _discs((m, m), s, x[inside], y[inside], np.full(inside.sum(), 0.6))
-    solid = trunk | foot[:: round(s / MASK), :: round(s / MASK)][:m, :m]
-    room = ndimage.distance_transform_edt(~solid) * s
-    cost = 1 + 60 * np.exp(-room / 2.0) + 500 * (room < 1.5)
-    stops = [(int(b * (m - 1)), int(a * (m - 1))) for a, b in (*route, route[0])]
-    stops = [min(((i, j) for i in range(max(0, p[0] - 12), min(m, p[0] + 13))
-                  for j in range(max(0, p[1] - 12), min(m, p[1] + 13))),
-                 key=lambda q, p=p: cost[q] * 3 + np.hypot(q[0] - p[0], q[1] - p[1]))
-             for p in stops]  # fmt: skip
-    way = _route(cost, stops)
-    smooth = ndimage.gaussian_filter1d(way, 5, axis=0, mode="wrap")
-    clear = float(ndimage.map_coordinates(room, smooth.T, order=1).min())
-    e, f = smooth[:, 1] * s, smooth[:, 0] * s
-    line = np.column_stack([e - size / 2, f - size / 2, ground(e, f) - zero])
-    format.raw(out / "course.f32", line)
-    del photo_roofs, hills, photo4
+    way = None
+    if not gates:
+        line, clear = _low_way(blocks, foot, xy[inside] if len(xy) else xy, route)
+        up_ = ground(*line.T) - zero
+        format.raw(out / "course.f32", np.column_stack([line - area / 2, up_]))
+        way = {"file": "course.f32", "count": len(line), "clear": round(clear, 2)}
+    photo_roofs = hills = photo4 = None
     give_back()
-    near = lambda x, y: float(wide(np.array([x + size / 2]), np.array([y + size / 2]))[0]) - zero
+    near = lambda x, y: (
+        float(wide(np.array([x + area / 2]), np.array([y + area / 2]), big)[0]) - zero
+    )
     far = horizon.make(store, out, mid, zero, near, area / 2, 40_000.0, graded)
     tables["beyond"] = beyond.make(store, out, mid, area, far, seed, zero)
     say(f"{tables['beyond']['count']} trees outside the area")
     return format.finish(out, {
         "name": out.name.removeprefix(".").removesuffix(".part"), "title": title, "seed": seed,
         "sources": [f"© {swisstopo.SOURCE}", f"© {register.SOURCE}",
-                    *(f"© {s}" for s in atlas.SOURCES.values()), looks.SOURCE],
+                    *(f"© {s}" for s in atlas.SOURCES.values()), looks.SOURCE,
+                    f"© {obstacles.SOURCE}"],
         "stones": {"kind": "stones.u8", "step": STONES, "kinds": stone_kinds},
+        "habitat": {"kind": "habitat.u8", "step": HABITAT, "kinds": [
+            {"name": k, "dry": v[1], "tall": v[2]} for k, v in atlas.HABITATS.items()]},
         "streets": {"picture": "streets.png", "step": streets.CELL, "edge": streets.EDGE,
                     "middle": streets.MIDDLE},
         "place": {"crs": "EPSG:2056", "east": mid[0], "north": mid[1], "altitude": zero},
@@ -1056,5 +1209,5 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
                   "list": tiles},
         "horizon": far, "skies": got["skies"], "tables": tables, "tree_kinds": tree_kinds,
         "meshes": meshes, "models": got["models"], "textures": got["surfaces"],
-        "course": {"file": "course.f32", "count": len(line), "clear": round(clear, 2)},
+        "course": way,
     })  # fmt: skip

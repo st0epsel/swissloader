@@ -40,11 +40,13 @@ def way(gate: dict) -> np.ndarray:
     return np.array([flat * math.cos(turn), flat * math.sin(turn), math.sin(rise)])
 
 
-def line(gates: list[dict], step=1.0) -> np.ndarray:
-    """North, east, up about every ``step`` metres on the closed loop. The same curve as
-    ``course_line`` in the simulator's sim/race.py."""
-    pieces = []
+def line(gates: list[dict], step=1.0, closed=True) -> np.ndarray:
+    """North, east, up about every ``step`` metres on the course, closed: back to its first gate.
+    The same curve as ``course_line`` in the simulator's sim/race.py."""
+    pieces = [] if len(gates) > 1 else [np.array([gates[0]["at"]], float)]
     for a, b in zip(gates, [*gates[1:], gates[0]], strict=True):
+        if a is b or (b is gates[0] and not closed):
+            continue
         p0, p1 = np.array(a["at"], float), np.array(b["at"], float)
         d0, d1 = way(a), way(b)
         chord = p1 - p0

@@ -1,13 +1,13 @@
 // Preview of a landscape: flies along its course and measures how fast it is drawn.
 import * as THREE from "three";
 import { FAR, Landscape, NEAR } from "./landscape/index.js";
+import { Sharpness, middle } from "./landscape/sharp.js";
 import { LEVELS } from "./landscape/trees.js";
 import { buildGates, courseLine } from "./gates.js";
 
 const query = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-const SHARP = Math.min(devicePixelRatio, 2); let sharp = SHARP;
-renderer.setPixelRatio(sharp);
+const sharp = new Sharpness(renderer);
 const gl = renderer.getContext(), card = gl.getParameter((gl.getExtension("WEBGL_debug_renderer_info") || {}).UNMASKED_RENDERER_WEBGL || gl.RENDERER);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.95;
 document.body.prepend(renderer.domElement);
@@ -64,7 +64,7 @@ addEventListener("keydown", (e) => {
   if (key === " ") { state.fly = !state.fly; level.y = null; }
   else if (key === "x") detail(!state.detail);
   else if (key === "k") { const l = land.info.skies; land.setSky(l[(l.indexOf(land.sky.now) + 1) % l.length].name); }
-  else if (key === "r") { state.auto = !state.auto; if (!state.auto) { sharp = SHARP; renderer.setPixelRatio(sharp); } }
+  else if (key === "r") { state.auto = !state.auto; sharp.turn(state.auto); }
   else if (key === "m") { state.fly = true; state.measure = { left: length / state.speed, list: [] }; state.result = ""; }
   else if (key === "g" && gates) gates.visible = !gates.visible;
   else if (key === "h") for (const id of ["info", "keys"]) $(id).hidden = !$(id).hidden;
@@ -85,25 +85,15 @@ renderer.domElement.addEventListener("pointermove", (e) => {
 function resize() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener("resize", resize); resize();
 
-// Keeps 60 pictures per second by drawing fewer pixels when the card can't follow (key R).
-let judged = 0, good = 0;
-function adapt(now) {
-  if (now - judged < 1000 || state.frames.length < 20) return;
-  const ms = middle(state.frames.slice(-30), 0.6); judged = now;
-  good = ms < 17.5 ? good + 1 : 0;
-  const goal = ms > 19 ? Math.max(0.5, sharp * Math.max(0.75, Math.sqrt(16.7 / ms))) : good > 5 ? Math.min(SHARP, sharp * 1.1) : sharp;
-  if (Math.abs(goal - sharp) > 0.02) { sharp = goal; good = 0; renderer.setPixelRatio(sharp); state.frames.length = 0; }
-}
-
+sharp.turn(state.auto);
 let last = null, shown = 0;
-const middle = (a, q) => [...a].sort((x, y) => x - y)[Math.floor(q * (a.length - 1))];
 function frame(now) {
   const ms = last === null ? 0 : Math.max(0, now - last); // the first time stamp can lie before the start
   last = now;
   const dt = Math.min(0.1, ms / 1000);
   place(dt);
   const t0 = performance.now(); land.update(camera, dt); state.work = 0.95 * (state.work || 0) + 0.05 * (performance.now() - t0); renderer.render(scene, camera);
-  if (state.auto && ms) adapt(now);
+  sharp.frame(now);
   if (ms) { state.frames.push(ms); if (state.frames.length > 240) state.frames.shift(); }
   if (state.measure && ms) {
     state.measure.list.push(ms); state.measure.left -= dt;
@@ -114,7 +104,7 @@ function frame(now) {
   }
   if (now - shown > 250 && state.frames.length > 5) {
     shown = now; const f = state.frames, r = renderer.info.render, mean = f.reduce((a, b) => a + b, 0) / f.length;
-    $("info").textContent = `${(1000 / mean).toFixed(0)} frames per second (95 % below ${middle(f, 0.95).toFixed(1)} ms)\n${renderer.domElement.width} × ${renderer.domElement.height}, ${(r.triangles / 1e6).toFixed(1)} million triangles, ${r.calls} draw calls\nsharpness ${(100 * sharp / SHARP).toFixed(0)} %${state.auto ? " (automatic)" : ""}, ${card}\n${course ? `${course.title}: ` : ""}${(course ? camera.position.y - ground(camera.position.x, camera.position.z) : state.height).toFixed(course ? 0 : 1)} m high, ${state.speed.toFixed(0)} m/s, ${land.sky.now.title.toLowerCase()}, detail ${state.detail ? "on" : "off"}, ${state.work.toFixed(1)} ms preparation${state.measure ? "\nmeasuring …" : ""}${state.result}`;
+    $("info").textContent = `${(1000 / mean).toFixed(0)} frames per second (95 % below ${middle(f, 0.95).toFixed(1)} ms)\n${renderer.domElement.width} × ${renderer.domElement.height}, ${(r.triangles / 1e6).toFixed(1)} million triangles, ${r.calls} draw calls\nsharpness ${(100 * sharp.now / sharp.most).toFixed(0)} %${state.auto ? " (automatic)" : ""}, ${card}\n${course ? `${course.title}: ` : ""}${(course ? camera.position.y - ground(camera.position.x, camera.position.z) : state.height).toFixed(course ? 0 : 1)} m high, ${state.speed.toFixed(0)} m/s, ${land.sky.now.title.toLowerCase()}, detail ${state.detail ? "on" : "off"}, ${state.work.toFixed(1)} ms preparation${state.measure ? "\nmeasuring …" : ""}${state.result}`;
   }
   if (!query.has("still")) requestAnimationFrame(frame);
 }

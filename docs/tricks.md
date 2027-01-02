@@ -84,7 +84,8 @@ Rules for any place; nothing is set by hand for one landscape. Tried on eight pl
 | Kind of rock | The geological map names it; seven kinds have their own textures, beds and usual colour. The colour itself comes from the photo | done |
 | Solar panels | The register knows house and power, so the number of panels. Panels are laid on the roof as a grid; the photo decides where it is darkest and bluest | done: seen for 70 to 76 % of the plants. Without the register it would also see some on 3 of 10 houses that have none |
 | Colour of each tree | From the photo at its crown | done |
-| Kind of bare ground | Colour, slope and drawn rock give rock, scree, soil and snow | done |
+| Kind of bare ground | The habitat map says rock, scree, ice or growth; colour decides how much of it is bare, slope what holds there. Without the map colour, slope and drawn rock decide | done: no more green streaks on rock that the photo shows slightly green |
+| Masts and cables | The federal map gives both ends of each cable. Each bar or wire is a strip facing the camera that never gets thinner than a pixel, only fainter, so that wires don't break up into dots | done; the sag is a usual value, the map only has the straight line |
 | Hue of steep rock | A wall is only a few pixels wide in the photo, but these show its bands, ochre and plants. They are divided by the brightness of the wall around them and balanced so that well-lit rock is grey; green counts only where it is clearly a plant. In deep shade and under trees the rock around counts | done |
 | Stretched rock | Where trees or deep shade hide steep rock, the colour comes from well-seen rock around, from near to far. Close up, textures are laid on from three sides | done; grass on steep ground can still look stretched |
 | Rougher rock | Terrain is smoother than rock. Its own roughness is measured from wave to wave and continued to smaller ones | done, two steps |

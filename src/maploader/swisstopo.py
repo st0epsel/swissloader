@@ -104,7 +104,9 @@ def terrain_tile(store: Store, e_km: int, n_km: int, step: float) -> np.ndarray:
         col = np.floor((xyz[:, 0] - e_km * 1000) / step).astype(int)
         row = np.floor((xyz[:, 1] - n_km * 1000) / step).astype(int)
         z[row, col] = xyz[:, 2]
-        np.save(path, z)
+        part = path.with_name(f"{path.stem}.{threading.get_ident()}.npy")
+        np.save(part, z)
+        part.replace(path)  # whole at once: another one may be looking for it
     return np.load(path)
 
 

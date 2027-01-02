@@ -55,6 +55,26 @@ def test_rock_on_a_grid():
     assert name(480, 50) == "granite"  # no rock on the map: as the nearest
 
 
+@pytest.mark.parametrize("words, kind", [
+    ("4.5.1 Talfettwiesen (Fromentalwiese)", "rich meadow"),
+    ("4.0.0.0.3 Rasen, nicht dynamisch", "lawn"),
+    ("3 Gletscher, Fels, Schutt und Geröll", "stony"),
+    ("3.3 Steinschutt- und Geröllfluren", "scree"),
+    ("9221 Gründach", "built"),
+])  # fmt: skip
+def test_habitat_by_its_number(words, kind):
+    assert atlas.KINDS[atlas.habitat_of(words)] == kind
+
+
+def test_unknown_habitat():
+    assert atlas.habitat_of(None) is None and atlas.habitat_of("unbekannt") is None
+
+
+def test_habitats_without_a_shape_are_left_out():
+    store = Answers([{"id": 1, "geometry": None, "properties": {"typoch_de": "3.4 Felsen"}}])
+    assert (atlas.habitats(store, 0, 0, 500, 10.0) == -1).all()
+
+
 def test_single_trees():
     ring = [[10, 20], [14, 20], [14, 26], [10, 26], [10, 20]]
     tree = lambda i, kind, green: {

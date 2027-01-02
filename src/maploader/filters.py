@@ -235,22 +235,37 @@ def lifted(photo, open_ground, step) -> np.ndarray:
 
 
 # ----------------------------------------------------------------------------- kinds of ground
-def bare_kinds(photo, slope, canopy, drawn_rock, altitude, step, near_ways):
+def bare_kinds(photo, slope, canopy, drawn_rock, altitude, step, near_ways, mapped=None):
     """Shares of rock, scree, soil and snow, and of made ground (squares, gravel) near houses and
-    roads. ``canopy``: how much of the sky the trees hide."""
+    roads. ``canopy``: how much of the sky the trees hide. ``mapped``: where the habitat map has
+    rock, loose stones, ice and growth (shares by name). The photo decides whether ground is bare,
+    the map what it consists of."""
     c = np.dstack([blur(v, 0.6 / step) for v in np.moveaxis(np.asarray(photo, np.float32), 2, 0)])
     green = greenness(c)
     warm = (c[..., 0] - c[..., 2]) / np.maximum(c.max(2), 1)
     light = c.mean(2)
     sky = 1 - ramp(canopy, 0.15, 0.5)
     bare = (1 - ramp(green, 0.02, 0.085)) * sky
+    flat = 1 - ramp(slope, 0.7, 1.0)
+    if mapped:  # a dry or trodden meadow is no scree
+        bare = bare * (1 - 0.7 * mapped["growth"] * flat)
+        # Where it has rock or stones, a tint of green is lichen or a few blades, not turf.
+        stony = np.maximum(mapped["rock"], mapped["stones"])
+        bare = np.maximum(bare, stony * (1 - ramp(green, 0.07, 0.16)) * sky)
     high = ramp(altitude, 1300, 1900)
     snow = bare * ramp(light, 172, 205) * (1 - ramp(np.abs(warm), 0.08, 0.2)) * high
     snow *= ramp(blur(snow, 6 / step), 0.25, 0.6) * (1 - ramp(slope, 1.4, 2.2))
+    if mapped:  # ice is darker than snow, and grey where stones cover it
+        snow = np.maximum(snow, mapped["ice"] * bare * ramp(light, 115, 150))
     soil = (bare - snow) * ramp(warm, 0.17, 0.28) * (1 - ramp(slope, 0.35, 0.7))
+    if mapped:  # brown stones
+        soil = soil * (1 - stony)
     stone = np.clip(bare - snow - soil, 0, 1)
     # Stony ground lies at its angle of repose or below it; steeper, it is solid rock.
     solid = np.maximum(ramp(slope, 0.72, 1.0), drawn_rock * ramp(slope, 0.4, 0.7))
+    if mapped:  # slabs can be flat, and blocks can be piled up steeply
+        solid = np.maximum(solid, 0.9 * mapped["rock"] * ramp(slope, 0.15, 0.4))
+        solid = solid * (1 - 0.9 * mapped["stones"] * (1 - ramp(slope, 0.95, 1.25)))
     cliff = ramp(slope, 1.25, 1.8) * (1 - snow)  # nothing else holds, whatever the photo shows
     rock = np.maximum(stone * solid, cliff)
     made = stone * (1 - rock) * near_ways * (1 - ramp(slope, 0.3, 0.6))
@@ -262,28 +277,40 @@ def bare_kinds(photo, slope, canopy, drawn_rock, altitude, step, near_ways):
 ROCK = (142.0, 139.0, 132.0)  # limestone
 
 
-def unstretched(photo, slope, bare, canopy, rock, step, usual=ROCK) -> np.ndarray:
-    """The photo looks down: at a slope s one of its pixels covers sqrt(1 + s²) of rock. Where
-    that smears, or where trees hide the rock, the colour comes from rock around it that the photo
-    shows well. usual: the colour of this kind of rock, where the photo shows none at all."""
+def _seen_rock(photo, slope, bare, canopy):
+    """How well the photo shows bare rock."""
     stretch = np.sqrt(1 + slope * slope)
     seen = (1 - ramp(stretch, 1.35, 1.8)) * bare * (1 - ramp(canopy, 0.1, 0.3))
     lum = np.asarray(photo, np.float32).mean(2)
     # Only what is grey in the photo is rock, not the grass on its ledges.
-    seen = seen * ramp(lum, 45, 80) * (1 - ramp(greenness(photo), 0.015, 0.06)) + 1e-4
+    return seen * ramp(lum, 45, 80) * (1 - ramp(greenness(photo), 0.015, 0.06)) + 1e-4
+
+
+def rock_colour(photo, slope, bare, canopy, usual=ROCK) -> np.ndarray:
+    """The colour of the rock that this photo shows well, ``usual`` if there is hardly any."""
+    good = _seen_rock(photo, slope, bare, canopy) > 0.7
+    return np.median(np.asarray(photo)[good], axis=0) if good.sum() > 500 else np.array(usual)
+
+
+def unstretched(photo, slope, bare, canopy, rock, step, last=None) -> np.ndarray:
+    """The photo looks down: at a slope s one of its pixels covers sqrt(1 + s²) of rock. Where
+    that smears, or where trees hide the rock, the colour comes from rock around it that the photo
+    shows well. last: the colour where there is none near."""
+    stretch, seen = np.sqrt(1 + slope * slope), _seen_rock(photo, slope, bare, canopy)
+    last = rock_colour(photo, slope, bare, canopy) if last is None else last
     photo = np.asarray(photo, np.float32)
-    good = seen > 0.7
-    last = np.median(photo[good], axis=0) if good.sum() > 500 else usual
     need = np.maximum(ramp(stretch, 1.4, 2.0), rock * ramp(canopy, 0.1, 0.4))
     return spread(photo, np.where(seen > 0.02, seen, 0), need,
                   [m / step for m in (6, 20, 60, 200)], last)  # fmt: skip
 
 
-def own_look(photo, raw, base, rock, canopy, step, usual=ROCK) -> np.ndarray:
+def own_look(photo, raw, base, rock, canopy, step, usual=ROCK, tint=None):
     """Steep rock with the hue and the bands that the photo shows of itself. ``photo``: without sun
     and shade; ``raw``: as it was taken; ``base``: the even colour of `unstretched`. Its brightness
     counts only against its surroundings on the wall, so that light that is left in it doesn't.
-    In deep shade and under trees a photo says nothing about rock: there the base stays."""
+    In deep shade and under trees a photo says nothing about rock: there the base stays.
+    tint: what the camera added to the colour of rock, if it is known from a larger photo. Returns
+    the picture and this tint."""
     lin = lambda a: (np.asarray(a, np.float32) / 255) ** 2.2
     even = lin(base)
     own = np.dstack([blur(v, 0.6 / step) for v in np.moveaxis(lin(photo), 2, 0)])
@@ -303,9 +330,10 @@ def own_look(photo, raw, base, rock, canopy, step, usual=ROCK) -> np.ndarray:
     del own, lum
     # Light of the sky and the camera tint it: well-lit rock as a whole has to be as grey as rock.
     lit = (sure > 0.6) & (dark > 0.08)
-    if lit.sum() > 200:
+    if tint is None:
         grey = lin(usual) / (lin(usual) @ LUM)
-        hue *= (grey / np.median(hue[lit], axis=0)).astype(np.float32)
+        tint = grey / np.median(hue[lit], axis=0) if lit.sum() > 200 else np.ones(3)
+    hue *= np.asarray(tint, np.float32)
     # Rock is never green. A little of it is a tint and goes, much of it are plants and stays there.
     grey_green = np.maximum(hue[..., 0], hue[..., 2])
     plants = ramp(hue[..., 1] / np.maximum(grey_green, 0.1), 1.18, 1.5)
@@ -322,7 +350,7 @@ def own_look(photo, raw, base, rock, canopy, step, usual=ROCK) -> np.ndarray:
     hue = grey + known[..., None] * (near - grey) + sure[..., None] * (hue - near)
     del grey, near
     hue *= np.exp(level + bands)[..., None]
-    return np.clip(hue, 0, 1).astype(np.float32) ** (1 / 2.2) * 255
+    return np.clip(hue, 0, 1).astype(np.float32) ** (1 / 2.2) * 255, tint
 
 
 # ------------------------------------------------------------------------------------- canopy
@@ -526,11 +554,12 @@ def among_trees(closure, step) -> np.ndarray:
     return ramp(ndimage.gaussian_filter(np.asarray(closure, np.float32), 20 / step), 0.2, 0.4)
 
 
-def rougher(z, step, rock, east, north, seed=1):
+def rougher(z, step, rock, east, north, seed=1, like=None):
     """Rock with the unevenness that the terrain model has smoothed away: the measured roughness
     goes on to finer waves at the measured rate. It pushes across the wall; in space, so that
-    steep walls get it from top to bottom. Returns the change of the heights."""
-    size, less = roughness(z, step, rock)
+    steep walls get it from top to bottom. like: a roughness measured elsewhere. Returns the change
+    of the heights."""
+    size, less = like or roughness(z, step, rock)
     if not size:
         return np.zeros_like(z)
     gn, ge = slopes(ndimage.gaussian_filter(z, 1.0), step)

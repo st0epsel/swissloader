@@ -196,7 +196,7 @@ def test_steep_rock_keeps_its_own_hue():
     raw = colour.copy()
     raw[:60] *= 0.2  # deep shade
     ones = np.ones((n, n))
-    out = f.own_look(colour, raw, base, ones, 0 * ones, 1.0)
+    out, _ = f.own_look(colour, raw, base, ones, 0 * ones, 1.0)
     warm = lambda a: a[..., 0] / a[..., 2]
     assert warm(out)[150, 90] > 1.4 > 1.15 > warm(out)[150, 30] > 1
     assert out[150, 30].mean() < 165  # darker than the rock at its foot
@@ -251,3 +251,25 @@ def test_shadows_on_a_meadow_are_lifted():
     water = np.ones((200, 200))
     water[85:105, 85:115] = 0
     assert np.allclose(f.lifted(photo, water, 1.0)[95, 100], photo[95, 100], atol=0.5)
+
+
+def _kinds(colour, slope, **mapped):
+    flat = np.full((40, 40), 1.0, np.float32)
+    share = {k: mapped.get(k, 0) * flat for k in ("rock", "stones", "ice", "growth")}
+    got = f.bare_kinds(np.full((40, 40, 3), colour, np.float32), slope * flat, 0 * flat,
+                             0 * flat, 2200 * flat, 2.0, 0 * flat, share)  # fmt: skip
+    return dict(
+        zip(("rock", "scree", "soil", "snow", "made"), (a.mean() for a in got), strict=True)
+    )
+
+
+def test_the_habitat_map_says_what_bare_ground_is():
+    grey = (140, 139, 135)
+    assert _kinds(grey, 0.5, rock=1)["rock"] > 0.7 > 0.1 > _kinds(grey, 0.5)["rock"]
+    assert _kinds(grey, 0.8, stones=1)["scree"] > _kinds(grey, 0.8)["scree"] + 0.1
+    assert _kinds((150, 155, 160), 0.1, ice=1)["snow"] > 0.8
+    assert _kinds(grey, 0.1, growth=1)["scree"] < 0.5 * _kinds(grey, 0.1)["scree"]
+
+
+def test_the_photo_decides_where_grass_grows():
+    assert _kinds((70, 120, 50), 0.5, rock=1)["rock"] < 0.1

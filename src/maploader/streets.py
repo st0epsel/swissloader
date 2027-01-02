@@ -201,7 +201,7 @@ class Streets:
         if not len(i) or not len(places):
             return photo
         at = np.column_stack([(j + 0.5) * step + corner[0], (i + 0.5) * step + corner[1]])
-        d, k = cKDTree(places).query(at, k=3, workers=4)
+        d, k = cKDTree(places).query(at, k=range(1, min(3, len(places)) + 1), workers=4)
         w = 1 / (d + 0.3) ** 2
         new = (c[k] * w[..., None]).sum(1) / w.sum(1)[:, None]
         show = np.clip((inside[i, j] + 0.4) / 0.6, 0, 1)[:, None] * 0.88
@@ -233,7 +233,7 @@ class Streets:
             return z
         p, way, middle, rise = p[on], way[on], middle[on], rise[on]
         at = np.column_stack([j * step + corner[0], i * step + corner[1]])
-        d, k = cKDTree(p).query(at, k=3)
+        d, k = cKDTree(p).query(at, k=range(1, min(3, len(p)) + 1))
         along = np.einsum("nkj,nkj->nk", at[:, None] - p[k], way[k])
         w = 1 / (d + 0.2) ** 2
         level = ((middle[k] + np.clip(rise[k], -0.3, 0.3) * along) * w).sum(1) / w.sum(1)
