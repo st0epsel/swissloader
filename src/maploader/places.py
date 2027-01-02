@@ -40,6 +40,8 @@ def measure(store: swisstopo.Store, folder: Path) -> dict:
     wall[[0, -1]] = wall[:, [0, -1]] = False
     kinds = read(info["area"]["ground"], "u1", 4) / 255
     trees = read(info["tables"]["trees"]["file"], "<f4", len(format.TREES))
+    stems = info["tables"].get("stems")
+    stems = read(stems["file"], "<f4", len(format.STEMS)) if stems else np.zeros((0, 4))
     fir, worn = trees[:, 4] > 7.5, trees[:, 4] > 11.5
     return {
         "altitude": place["altitude"],
@@ -51,7 +53,7 @@ def measure(store: swisstopo.Store, folder: Path) -> dict:
         "trees": len(trees),
         "conifers": float(100 * fir.mean()) if len(trees) else 0.0,
         "beaten": float(100 * worn.sum() / max(fir.sum(), 1)),
-        "bent": info["tables"].get("stems", {"count": 0})["count"],
+        "bent": int((stems[:, 1:3] != 0).any(1).sum()),
     }
 
 

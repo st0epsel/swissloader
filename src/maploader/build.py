@@ -22,6 +22,7 @@ from scipy.spatial import cKDTree
 from . import (
     atlas,
     beyond,
+    clearance,
     course,
     cover,
     filters,
@@ -1111,11 +1112,26 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
     broad = filters.crown_width(xy, tall, usual) * (0.9 + 0.2 * w)
     broad = np.where(worn, np.clip(broad, 1.0, 1.3), broad)
     tone, warm = filters.tones(photo4, x, y, area / len(photo4), tall, xy)
-    trunk = np.where((kind > 3) & (kind < 8), 0.023, 0.015) * tall * broad
-    crown = usual * tall * broad
+    thick = np.where((kind > 3) & (kind < 8), 0.023, 0.015) * tall
+    stay, slim, short, raised = clearance.clear(
+        roads, lambda x, y: ground(x, y) - zero, xy - stem[:, :2], foot_up, tall, broad,
+        thick * broad, clearance.shapes(fir, tall, worn), np.hypot(*stem[:, :2].T) == 0,
+    )  # fmt: skip
+    say(
+        f"room for traffic: {(stay & (short < 1)).sum()} conifers lower and {(fir & ~stay).sum()} "
+        f"left out; of other trees {(stay & (raised > 0)).sum()} with a higher crown, "
+        f"{(stay & (slim < 1)).sum()} narrower, {(~fir & ~stay).sum()} left out"
+    )
+    tall, thick = tall * short, thick * short
+    broad = broad * slim
+    trunk, crown = thick * broad, usual * tall * broad
     axis = np.clip(xy - area / 2 - stem[:, :2], -area / 2, area / 2)
     rows = np.column_stack([axis, foot_up, tall, kind, 2 * np.pi * turn,
                             broad, trunk, crown, tone, warm])  # fmt: skip
+    stem[raised > 0] = np.column_stack([np.zeros((len(raised), 2)), raised])[raised > 0]
+    rows, stem, x, y, xy, tall, inside, fir = (
+        a[stay] for a in (rows, stem, x, y, xy, tall, inside, fir)
+    )
     format.raw(out / "trees.f32", rows)
     tables = {
         "styles": {"file": "styles.f32", "count": len(table), "columns": format.STYLES},
@@ -1128,10 +1144,11 @@ def make(store: swisstopo.Store, out: Path, east: float, north: float, title="",
         a = a - format.origin(columns, area / 2, zero)
         format.raw(out / f"{name}.f32", a)
         tables[name] = {"file": f"{name}.f32", "count": len(a), "columns": columns}
-    bent = np.flatnonzero(np.hypot(stem[:, 0], stem[:, 1]) > 0.05)
-    format.raw(out / "stems.f32", np.column_stack([bent, stem[bent]]))
-    tables["stems"] = {"file": "stems.f32", "count": len(bent), "columns": format.STEMS}
-    say(f"{len(bent)} trees grow out of ground steeper than {filters.STEEP:.0f}°")
+    bent = np.hypot(stem[:, 0], stem[:, 1]) > 0.05
+    other = np.flatnonzero(bent | ((stem[:, :2] == 0).all(1) & (stem[:, 2] > 0)))
+    format.raw(out / "stems.f32", np.column_stack([other, stem[other]]))
+    tables["stems"] = {"file": "stems.f32", "count": len(other), "columns": format.STEMS}
+    say(f"{bent.sum()} trees grow out of ground steeper than {filters.STEEP:.0f}°")
 
     # Leaves as green as those of the crowns in this photo.
     leaf = {}

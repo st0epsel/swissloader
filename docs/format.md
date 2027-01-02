@@ -63,7 +63,7 @@ The interface between the map loader and AircraftSim. The loader writes a folder
 
 `turn` is in radians, counter-clockwise seen from above. `wide` stretches a tree sideways. `tone` is its brightness against others of its kind (1: the same), `warm` its colour from bluish (below 0) to yellowish (above 0).
 
-`stems` (may be missing) belongs to trees on ground steeper than 50°. Their stem leaves the ground at a right angle and then turns upwards. `east north up` in `trees` is then the axis of the upright part at the height of the foot, so the vertical cylinder still holds. `tree` is the row in `trees` (from 0), `east north` the way from this axis to the foot, `rise` the height by which the right angle climbs on this way [m].
+`stems` (may be missing) belongs to trees on ground steeper than 50°. Their stem leaves the ground at a right angle and then turns upwards. `east north up` in `trees` is then the axis of the upright part at the height of the foot, so the vertical cylinder still holds. `tree` is the row in `trees` (from 0), `east north` the way from this axis to the foot, `rise` the height by which the right angle climbs on this way [m]. If `east` and `north` are both 0, the stem is straight and the tree stands by a street: its crown, and everything else above the bare stem, is squeezed into the part above `rise` [m], that is, height y of the usual shape goes to rise + (1 − rise / height) y.
 
 `beyond` (may be missing) are trees outside the area, out to 5 km from the middle, standing on the mesh of the horizon. With distance fewer and wider ones stand for all.
 

@@ -122,7 +122,7 @@ def preview(east: float, north: float, size: float, folder: Path,
     shapes. Heights and places are those of ``build``, so gates fit both."""
     from concurrent.futures import ThreadPoolExecutor
 
-    from . import obstacles, swisstopo
+    from . import cover, obstacles, streets, swisstopo
 
     asked(east, north, size)
     store, folder, step = swisstopo.Store(cache()), Path(folder), PREVIEW_STEP
@@ -133,6 +133,7 @@ def preview(east: float, north: float, size: float, folder: Path,
         photo = pool.submit(swisstopo.photo, store, *corner, size, PREVIEW_PHOTO)
         houses = pool.submit(swisstopo.houses, store, *corner, size)
         trees = pool.submit(swisstopo.trees, store, *corner, size)
+        ways = pool.submit(cover.features, store, *corner, size, {"transportation"})
         z = swisstopo.terrain(store, *corner, size, step)
         zero = float(z[len(z) // 2, len(z) // 2])
         format.raw(part / "area.f32", z - zero)
@@ -149,7 +150,12 @@ def preview(east: float, north: float, size: float, folder: Path,
         }  # fmt: skip
         progress(0.5, "")
         ground = lambda x, y: look_up(z, x + step / 2, y + step / 2, step)
-        _stand(part, info, trees.result(), corner, size, ground, zero)
+        try:
+            roads = streets.Streets(ways.result(), size)
+        except (OSError, ValueError) as e:
+            roads = streets.Streets([], size)
+            progress(0.5, f"the map of streets can't be had: {e}")
+        _stand(part, info, trees.result(), corner, size, ground, zero, roads)
         progress(0.7, "")
         _houses(part, info, houses.result(), corner, size, zero)
         progress(0.9, "")
@@ -174,16 +180,29 @@ def _table(folder, info, name, rows, columns):
     info["tables"][name] = {"file": f"{name}.f32", "count": len(rows), "columns": columns}
 
 
-def _stand(folder, info, trees, corner, size, ground, zero):
-    """Each tree of the list as a simple crown. Their kinds aren't known yet: conifers higher up."""
+def _stand(folder, info, trees, corner, size, ground, zero, roads):
+    """Each tree of the list as a simple crown, clear of the streets as in ``build``. Their kinds
+    aren't known yet: conifers higher up."""
+    from . import clearance
+
+    trees = trees[trees[:, 3] > 2.5]
     x, y = trees[:, 0] - corner[0], trees[:, 1] - corner[1]
     tall, up = trees[:, 3], ground(x, y)
     fir = (np.sin(127.1 * x + 311.7 * y) * 43758.5453) % 1 < 0.9 * ramp(up, 700, 1500)
     zeros, ones = np.zeros(len(x)), np.ones(len(x))
-    crown = np.where(fir, 0.18, 0.33) * tall
-    rows = np.column_stack([x - size / 2, y - size / 2, up - zero, tall, fir, zeros, ones,
+    stay, slim, short, raised = clearance.clear(
+        roads, ground, np.column_stack([x, y]), up, tall, ones, 0.02 * tall,
+        clearance.shapes(fir, tall), ones > 0,
+    )  # fmt: skip
+    tall = tall * short
+    crown = np.where(fir, 0.18, 0.33) * tall * slim
+    rows = np.column_stack([x - size / 2, y - size / 2, up - zero, tall, fir, zeros, slim,
                             0.02 * tall, crown, ones, zeros])  # fmt: skip
-    _table(folder, info, "trees", rows[tall > 2.5], format.TREES)
+    _table(folder, info, "trees", rows[stay], format.TREES)
+    raised = raised[stay]
+    high = np.flatnonzero(raised > 0)
+    none = np.zeros(len(high))
+    _table(folder, info, "stems", np.column_stack([high, none, none, raised[high]]), format.STEMS)
 
 
 def _houses(folder, info, houses, corner, size, zero):
