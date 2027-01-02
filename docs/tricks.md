@@ -35,10 +35,17 @@ The goal: 60 pictures per second on a laptop, good from 1 m above the grass to t
 
 | Trick | How | State |
 |---|---|---|
+| Rock with a structure | Pictures of rock alone look like a carpet. Crags from noise in four sizes, each with a direction of its own (ribs, ledges, blocks), catch light and shade; cracks between them end somewhere. Streaks of water, some ochre, plants on ledges where the photo is green. Each size fades when it gets smaller than a few pixels. Regular beds were tried first: every one is bright above and dark below, so a wall gets stripes. [Noise in place of a pattern](https://wiki.flightgear.org/Procedural_Texturing) doesn't | done |
+| Rock pictures in irregular pieces | A picture of layered rock that repeats every 7 m joins its layers to stripes across a whole wall. In its place: pieces of irregular outline, each from another place of the picture and tilted by up to 20°. Two sets of pieces take turns, and each changes its place only where the other one covers it, so ordinary texture reads are enough. With explicit gradients the same cost up to 40 % more time per frame | done; no measurable cost |
+| Walls as measured, without bars | A vertical wall is one or two points of the 2 m grid wide and a few pixels of the photo. Where it runs across the grid, it turns into a staircase, seen as upright bars. The renderer takes direction and colour of walls from a coarser level, at places that wander with the height; the shape stays as measured. Smoothing the shape too made walls even (0.4 -> 0.1 m) but took a fifth to a third of their fine relief. Fine tiles for all walls would add 115 to 340 MB to a landscape of 105 MB | done |
 | One light for all levels | The tree pictures store colour and direction of the surface, not finished light. Mesh and picture then use the same formula | done |
 | Everything from one sky | Picture, sun, light from all sides, haze and reflections come from the same photographed sky ([Poly Haven](https://polyhaven.com)) | done, three skies |
 | Haze | Distance turns things blue-grey, in the colour of the sky at the horizon in that direction; denser in the valley | done |
 | Colour from the photo | Grass and ground take the colour of the aerial photo, so there is no visible border where they end | done |
+| Woods go on outside the area | Beyond its edge there was only a photo on a coarse mesh. Now real single trees stand there out to 5 km from the middle, drawn as pictures. All of them near the edge, then fewer, wider and brighter ones, lower at the end until the photo takes over. The idea is that of [Bruneton and Neyret](https://doi.org/10.1111/j.1467-8659.2012.03016.x): single trees near, a surface with the same mean look far away | done; 34,000 and 91,000 trees in the two landscapes |
+| One range of depths for everything outside | The horizon and its trees share the last thin part of the depth range, on a logarithmic scale. So hills out there hide the trees behind them, and nothing covers the area | done |
+| Meadows from afar | Blades end after 60 m, and the photo alone is flat. Added: the photo's own contrast, stronger; bumps and lighter, drier and lusher patches of 4.5 to 170 m. Each size fades when it gets smaller than a few pixels, so nothing swims or flickers. [Noise in place of tiles](https://wiki.flightgear.org/Procedural_Texturing) doesn't repeat | done |
+| Light on blades | Seen from the side a meadow is brighter (tips), from above darker (shade between blades), and against the sun it glows | done, by eye |
 
 ## No flicker
 
@@ -54,10 +61,15 @@ The goal: 60 pictures per second on a laptop, good from 1 m above the grass to t
 
 | Trick | How | State |
 |---|---|---|
+| Weather-beaten conifers | Single conifers in rough places grow crooked, with gaps, longer boughs on the lee side and a blunt or forked top. The risk adds up from: no neighbours that break the wind, a ridge, height from 1500 m to the upper limit of trees, slopes of 35 to 60° where snow creeps, and little soil; a closed stand shelters ([stone pines at the limit of trees](https://mdpi.com/1999-4907/10/9/744)). They aren't made lower: the measured heights are so already, about 13 m with much room against 25 m in a stand | done; limits by eye |
+| Forest floor only in woods | Below single trees and small groups the meadow goes on; the brown floor needs closed crowns in much of the ground 20 m around | done |
+| No black shadows in the photo | Shadows of single trees that are left in the coarse photo of open ground are lifted to the usual colour around; the renderer draws its own shadow there | done |
+| Even ground below closed woods | Nobody sees it. Evened out over 4 m, it moves by 0.2 m on average and needs 5 to 8 % fewer triangles in the two landscapes, 35 % fewer in a landscape full of woods. More brings little: at 8 m it moves by up to 2.5 m. Roads and slopes above 50° stay. The files don't get smaller, their grid is fixed | done |
 | Maps of density, not lists | As in [Horizon Zero Dawn](https://www.guerrilla-games.com/read/gpu-based-procedural-placement-in-horizon-zero-dawn): kind of ground, slope, height and distance to roads give the probability of each thing | in part; step 3 |
 | Same input, same result | Everything random comes from the seed | done |
 | Effort where one flies | Full detail near the course, less beside it | step 3 |
 | Nothing impossible | No tree in a house, no grass on a road, no fir in water: checked after placing | in part; step 3 |
+| Trees on steep ground | Above 50° the stem leaves the ground at a right angle and turns upwards on a curve (Bézier). The steeper, the lower the tree: from 45° on, down to 40 % of its height at 78°. Conifers begin their crown higher there | done, in all levels and shadows |
 
 ## Learn from the data ([filters.py](../src/maploader/filters.py))
 
@@ -73,7 +85,8 @@ Rules for any place; nothing is set by hand for one landscape. Tried on eight pl
 | Solar panels | The register knows house and power, so the number of panels. Panels are laid on the roof as a grid; the photo decides where it is darkest and bluest | done: seen for 70 to 76 % of the plants. Without the register it would also see some on 3 of 10 houses that have none |
 | Colour of each tree | From the photo at its crown | done |
 | Kind of bare ground | Colour, slope and drawn rock give rock, scree, soil and snow | done |
-| Stretched rock | Where a slope stretches the photo or trees hide the rock, the colour comes from well-seen rock around, from near to far. Close up, textures are laid on from three sides | done; grass on steep ground can still look stretched |
+| Hue of steep rock | A wall is only a few pixels wide in the photo, but these show its bands, ochre and plants. They are divided by the brightness of the wall around them and balanced so that well-lit rock is grey; green counts only where it is clearly a plant. In deep shade and under trees the rock around counts | done |
+| Stretched rock | Where trees or deep shade hide steep rock, the colour comes from well-seen rock around, from near to far. Close up, textures are laid on from three sides | done; grass on steep ground can still look stretched |
 | Rougher rock | Terrain is smoother than rock. Its own roughness is measured from wave to wave and continued to smaller ones | done, two steps |
 | Pieces of terrain by error | A piece is drawn coarser when nobody can see the difference | done |
 

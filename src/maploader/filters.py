@@ -11,7 +11,7 @@ import numpy as np
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
-LUM = np.array([0.21, 0.72, 0.07])
+LUM = np.array([0.21, 0.72, 0.07], np.float32)  # with 64 bits, all photos would become so too
 USUAL_SUN = (0.28, -0.75, 0.95)  # late morning in summer, when most photos are taken
 
 
@@ -209,12 +209,29 @@ def relit(photo, gain, air=0.0, step=2.0) -> np.ndarray:
     if much.max() > 0:
         wide = np.dstack([blur(v, 14 / step) for v in np.moveaxis(lin, 2, 0)])
         even = wide * ((lin @ LUM) / np.maximum(wide @ LUM, 1e-4))[..., None]
+        del wide
         lin += 0.85 * much[..., None] * (even - lin)
+        del even
     # Blue that is left in brightened shade is light of the sky, not the colour of the ground.
     shade = ramp(gain[..., 1], 1.3, 2.0)
     lin += (0.8 * shade * blue)[..., None] * ((lin @ LUM)[..., None] - lin)
     lin[..., 2] -= shade * np.maximum(lin[..., 2] - lin[..., :2].mean(-1), 0)
     return np.clip(lin, 0, 1).astype(np.float32) ** (1 / 2.2) * 255
+
+
+def lifted(photo, open_ground, step) -> np.ndarray:
+    """The photo without what is left of the shadows of trees on open ground: nothing there is much
+    darker than the ground around it. ``open_ground``: share of meadow and scree, without water."""
+    lin = (np.asarray(photo, np.float32) / 255) ** 2.2
+    lum = lin @ LUM
+    weight = np.asarray(open_ground, np.float32) * ramp(lum, 0.01, 0.04) + 1e-6
+    total = np.maximum(blur(weight, 25 / step), 1e-7)
+    usual = np.dstack([blur(v * weight, 25 / step) / total for v in np.moveaxis(lin, 2, 0)])
+    level = np.maximum(usual @ LUM, 1e-4)
+    dark = open_ground * (1 - ramp(lum / level, 0.3, 0.6))
+    # A little of the difference stays; black has no colour of its own.
+    lin += dark[..., None] * ((0.55 + 0.4 * lum / level)[..., None] * usual - lin)
+    return np.clip(lin, 0, 1) ** (1 / 2.2) * 255
 
 
 # ----------------------------------------------------------------------------- kinds of ground
@@ -260,6 +277,52 @@ def unstretched(photo, slope, bare, canopy, rock, step, usual=ROCK) -> np.ndarra
     need = np.maximum(ramp(stretch, 1.4, 2.0), rock * ramp(canopy, 0.1, 0.4))
     return spread(photo, np.where(seen > 0.02, seen, 0), need,
                   [m / step for m in (6, 20, 60, 200)], last)  # fmt: skip
+
+
+def own_look(photo, raw, base, rock, canopy, step, usual=ROCK) -> np.ndarray:
+    """Steep rock with the hue and the bands that the photo shows of itself. ``photo``: without sun
+    and shade; ``raw``: as it was taken; ``base``: the even colour of `unstretched`. Its brightness
+    counts only against its surroundings on the wall, so that light that is left in it doesn't.
+    In deep shade and under trees a photo says nothing about rock: there the base stays."""
+    lin = lambda a: (np.asarray(a, np.float32) / 255) ** 2.2
+    even = lin(base)
+    own = np.dstack([blur(v, 0.6 / step) for v in np.moveaxis(lin(photo), 2, 0)])
+    lum, dark = np.maximum(own @ LUM, 1e-3), lin(raw) @ LUM
+    sure = ramp(rock, 0.3, 0.8) * (1 - ramp(canopy, 0.35, 0.8)) * ramp(dark, 0.012, 0.05)
+    weight = sure + 1e-3 * ramp(rock, 0.3, 0.8) + 1e-6
+    around = lambda a, r: blur(a * weight, r / step) / np.maximum(blur(weight, r / step), 1e-7)
+    log = np.log(lum)
+    wall = around(log, 25)  # mean brightness of the wall here
+    level = np.log(np.maximum(even @ LUM, 1e-3))
+    # The base comes from rock that isn't steep, often fresh scree: the wall itself is darker.
+    known = np.clip(blur(sure, 25 / step) * 4, 0, 1)
+    level = level + known * np.clip(0.65 * (wall - level), -0.8, 0.1)
+    bands = sure * np.clip(0.85 * (log - wall), -1.1, 0.6)
+    del log, wall
+    hue = own / lum[..., None]
+    del own, lum
+    # Light of the sky and the camera tint it: well-lit rock as a whole has to be as grey as rock.
+    lit = (sure > 0.6) & (dark > 0.08)
+    if lit.sum() > 200:
+        grey = lin(usual) / (lin(usual) @ LUM)
+        hue *= (grey / np.median(hue[lit], axis=0)).astype(np.float32)
+    # Rock is never green. A little of it is a tint and goes, much of it are plants and stays there.
+    grey_green = np.maximum(hue[..., 0], hue[..., 2])
+    plants = ramp(hue[..., 1] / np.maximum(grey_green, 0.1), 1.18, 1.5)
+    hue[..., 1] = np.minimum(hue[..., 1], grey_green + plants * (hue[..., 1] - grey_green))
+    hue /= np.maximum(hue @ LUM, 0.1)[..., None]
+    hue = np.clip(1 + 1.2 * (hue - 1), 0.3, 2.0)  # haze between ground and aircraft greys it
+    grey = even / np.maximum(even @ LUM, 1e-3)[..., None]
+    del even
+    weight = weight * (1 - plants)
+    near = np.dstack([around(v, 8) for v in np.moveaxis(hue, 2, 0)])
+    fine = np.dstack([around(v, 1.5) for v in np.moveaxis(hue, 2, 0)])  # colour noise goes
+    hue = fine + plants[..., None] * (hue - fine)
+    del fine
+    hue = grey + known[..., None] * (near - grey) + sure[..., None] * (hue - near)
+    del grey, near
+    hue *= np.exp(level + bands)[..., None]
+    return np.clip(hue, 0, 1).astype(np.float32) ** (1 / 2.2) * 255
 
 
 # ------------------------------------------------------------------------------------- canopy
@@ -332,6 +395,42 @@ def crown_width(xy, height, usual):
     d, _ = cKDTree(xy).query(xy, k=5)
     room = 0.62 * d[:, 1:].mean(1)
     return np.clip(room / np.maximum(usual * height, 0.5), 0.72, 1.3)
+
+
+STEEP = 50.0  # [degrees] steeper than this, a stem leaves the ground at a right angle
+
+
+def on_steep_ground(height, north, east):
+    """How trees grow where the ground rises by ``north`` and ``east`` per metre: their height,
+    and for each the way from its upright part to its foot (east, north) with the height ``rise``
+    by which a line at a right angle to the ground climbs on this way [m]. All 0 up to 50 degrees.
+    Wind, snow and little soil keep trees on steep ground small."""
+    lean = np.hypot(north, east)
+    angle = np.degrees(np.arctan(lean))
+    height = height * (1 - 0.6 * ramp(angle, 45, 78))
+    way = ramp(angle, STEEP, 62) * np.clip(0.2 * height, 0.5, 3.0)
+    unit = way / np.maximum(lean, 1e-6)  # uphill: there is the foot
+    return height, np.column_stack([east * unit, north * unit, unit])
+
+
+LEE = -25.0  # [degrees] from east, counter-clockwise: away from the usual wind, west to north-west
+
+
+def exposure(xy, altitude, above, slope, bare) -> np.ndarray:
+    """0 to 1: how likely a tree is crooked. What adds to it: no neighbours to break the wind, a
+    ridge (``above``: height over the ground 40 m around [m]), height near the end of the trees,
+    snow that creeps down a steep ``slope``, and little soil (``bare``: share of rock and scree).
+    A closed stand shelters its trees."""
+    if len(xy) < 8:
+        return np.zeros(len(xy))
+    room = cKDTree(xy).query(xy, k=7)[0][:, 1:].mean(1)
+    alone = ramp(room, 11, 25)
+    good = 1 - 0.5 * alone
+    good *= 1 - 0.5 * ramp(above, 2, 12)
+    good *= 1 - 0.7 * ramp(altitude, 1500, 2050)
+    good *= 1 - 0.5 * ramp(np.degrees(np.arctan(slope)), 35, 60)
+    good *= 1 - 0.4 * ramp(bare, 0.2, 0.7)
+    return (1 - good) * (1 - 0.45 * (1 - ramp(room, 7, 11)))
 
 
 def leaf_tint(tint: str, texture, crowns_, strength=0.6) -> str:
@@ -407,6 +506,24 @@ def roughness(z, step, rock):
     level = np.sqrt(1 + slope[ok] ** 2)  # across the wall, not upwards
     a, b = (np.sqrt(np.median((q[ok] / level) ** 2)) * 1.48 for q in (one, two))
     return float(b), float(np.clip(b / max(a, 1e-6), 0.35, 0.8))
+
+
+def smooth_woods(z, step, wood, wide=4.0) -> np.ndarray:
+    """The ground under closed woods, evened out over about ``wide`` metres: nobody sees it there,
+    and an even ground needs fewer triangles. ``wood`` is the share of closed crowns. Steep ground
+    stays as measured."""
+    z = np.asarray(z, np.float32)
+    steep = np.degrees(np.arctan(np.hypot(*slopes(ndimage.gaussian_filter(z, 2 / step), step))))
+    where = ramp(wood, 0.6, 0.9) * (1 - ramp(steep, 45, 55))
+    where = ndimage.minimum_filter(where, 2 * round(2 / step) + 1)  # its rim is seen
+    where = ndimage.gaussian_filter(where, 2 / step)
+    return z + where * (ndimage.gaussian_filter(z, wide / 2 / step) - z)
+
+
+def among_trees(closure, step) -> np.ndarray:
+    """0 below single trees and small groups, 1 in a wood and at its edge: only there the ground
+    is forest floor."""
+    return ramp(ndimage.gaussian_filter(np.asarray(closure, np.float32), 20 / step), 0.2, 0.4)
 
 
 def rougher(z, step, rock, east, north, seed=1):

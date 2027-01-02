@@ -27,7 +27,7 @@ The interface between the map loader and AircraftSim. The loader writes a folder
 | `stones` | kinds of rock |
 | `skies` | skies whose sun fits the photo |
 | `tables` | lists of things: `file`, `count`, `columns` |
-| `tree_kinds` | how each kind of tree is grown: `shape`, `seed`, `tall`, `tint` |
+| `tree_kinds` | how each kind of tree is grown: `shape`, `seed`, `tall`, `tint`; `worn` (optional): weather-beaten, crooked and with gaps |
 | `meshes` | triangles, three rows each: `file`, `count`, `columns`, `solid` |
 | `models` | shapes for tables of the same name: `file`, `vertices`, `indices`, `picture`, `solid` |
 | `textures` | close-up textures with their mean colour (linear); files `<name>.jpg`, `<name>_n.jpg` |
@@ -51,9 +51,15 @@ The interface between the map loader and AircraftSim. The loader writes a folder
 | Table | Columns | Solid as |
 |---|---|---|
 | `trees` | `east north up height kind turn wide trunk crown tone warm` | vertical cylinder of radius `trunk`; whether the crown (radius `crown`) counts is up to the simulator |
+| `stems` | `tree east north rise` | – |
+| `beyond` | as `trees` | not at all, only drawn |
 | `rock`, `fern`, `shrub` | `east north up size turn tilt` | `rock`: its model; the others not |
 
 `turn` is in radians, counter-clockwise seen from above. `wide` stretches a tree sideways. `tone` is its brightness against others of its kind (1: the same), `warm` its colour from bluish (below 0) to yellowish (above 0).
+
+`stems` (may be missing) belongs to trees on ground steeper than 50°. Their stem leaves the ground at a right angle and then turns upwards. `east north up` in `trees` is then the axis of the upright part at the height of the foot, so the vertical cylinder still holds. `tree` is the row in `trees` (from 0), `east north` the way from this axis to the foot, `rise` the height by which the right angle climbs on this way [m].
+
+`beyond` (may be missing) are trees outside the area, out to 5 km from the middle, standing on the mesh of the horizon. With distance fewer and wider ones stand for all.
 
 **Meshes** `houses` (detailed) and `around` (coarse) have the columns `east north up`, `u v` in metres, `material`, `house` and `paint`. There are no normals: every triangle is flat. `material`: 0 wall, 1 wood, 2 roof, 3 window, 4 white, 5 shutter, 6 stone, 7 gravel, 8 garage door, 9 house door, 10 solar panels. `house` is a row in the table `styles`.
 
@@ -63,10 +69,12 @@ The interface between the map loader and AircraftSim. The loader writes a folder
 
 ## Courses
 
-Gates, own objects and laps stay in a map file of the simulator with `"landscape": "<name>"`, so several courses can share one landscape. Its gates get a `look`, and the course can choose a `sky`. These three fields don't exist in the simulator yet.
+Gates, own objects and laps stay in a map file of the simulator with `"landscape": "<name>"`, so several courses can share one landscape. Its gates get a `look`, and the course can choose a `sky`. The simulator knows `landscape`; `look` and `sky` aren't used anywhere yet.
+
+The heights of the gates count from the origin of the landscape, not from the ground below them. They can be negative. `tilt` of a gate are the degrees by which the way through it climbs (negative: falls); the gate leans with it.
 
 ## Changes
 
 - **4:** `stones` with textures `stone_…`; solar panels.
 - **3:** `streets`; table `styles`; other columns and materials for houses; textures `asphalt` and `roof_…` in place of `tiles`.
-- **2:** `cover` for the area and each tile, `tone` and `warm` for trees, colour of roofs, textures `cliff`, `scree`, `soil` and `snow`.
+- **2:** `cover` for the area and each tile, `tone` and `warm` for trees, colour of roofs, textures `cliff`, `scree`, `soil` and `snow`. Later, without a new number because readers can ignore them: the tables `stems` and `beyond`.

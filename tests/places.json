@@ -1,0 +1,13 @@
+[
+ {"name": "iseltwald", "at": [2640080, 1173250], "kind": "lake shore", "title": "Iseltwald, Lake Brienz (BE)"},
+ {"name": "ruinaulta", "at": [2742820, 1185500], "kind": "river shore", "title": "Ruinaulta, white cliffs above the Rhine (GR)"},
+ {"name": "engelhoerner", "at": [2656790, 1169610], "kind": "stony alps, limestone", "title": "Engelhörner (BE)"},
+ {"name": "grimsel", "at": [2668880, 1157030], "kind": "stony alps, granite", "title": "Grimsel Pass (BE/VS)"},
+ {"name": "sihlwald", "at": [2683600, 1236000], "kind": "lush forest, beech", "title": "Sihlwald (ZH)"},
+ {"name": "fluela", "at": [2791920, 1180510], "kind": "alpine without trees", "title": "Flüela Pass (GR)"},
+ {"name": "val-mora", "at": [2819230, 1163640], "kind": "alpine creek", "title": "Aua da Val Mora (GR)"},
+ {"name": "aletschwald", "at": [2644620, 1137380], "kind": "woods: stone pine and larch at their upper end", "title": "Aletschwald (VS)"},
+ {"name": "soglio", "at": [2761710, 1134430], "kind": "woods: chestnut and mixed, southern Alps", "title": "Soglio (GR)"},
+ {"name": "la-theurre", "at": [2569680, 1232360], "kind": "woods: pasture with single spruces, Jura", "title": "La Theurre (JU)"},
+ {"name": "il-fuorn", "at": [2812150, 1171810], "kind": "woods: mountain pine", "title": "Il Fuorn, National Park (GR)"}
+]

@@ -179,6 +179,7 @@ def _buildings(data: bytes):
 
 
 SURFACE = re.compile(rb"<bldg:(Roof|Wall)Surface .*?</bldg:\1Surface>", re.S)
+NAME = re.compile(rb'<bldg:Building gml:id="([^"]+)"')
 RING = re.compile(rb"<gml:Polygon gml:id=.*?<gml:posList[^>]*>([^<]+)<", re.S)
 KIND = re.compile(rb'name="OBJEKTART">\s*<gen:value>([^<]+)<')
 
@@ -203,9 +204,12 @@ def houses(store: Store, east: float, north: float, size: float) -> list[dict]:
         for name in (k for k in files if k.endswith(".citygml.zip")):
             sheet = name.split("_2056_")[0].rsplit("_", 1)[1]
             found[sheet] = max(found.get(sheet, ("", "")), (name, files[name]))
-    corner, out = np.array([east, north]), []
+    corner, out, known = np.array([east, north]), [], set()
     for _, url in found.values():
         for block in _buildings(store.get(url)):
+            name = NAME.search(block)
+            if name and name[1] in known:  # a house on the edge of two sheets is in both
+                continue
             first = RING.search(block)
             if not first:
                 continue
@@ -225,6 +229,7 @@ def houses(store: Store, east: float, north: float, size: float) -> list[dict]:
             middle = (tris[..., :2].min((0, 1)) + tris[..., :2].max((0, 1))) / 2 - corner
             if middle.min() >= 0 and middle.max() < size:
                 kind = KIND.search(block)
+                known.add(name and name[1])
                 out.append({"kind": kind[1].decode() if kind else "", "tris": tris,
                             "part": np.array(parts)})  # fmt: skip
     return out
@@ -283,8 +288,21 @@ def trees(store: Store, east, north, size) -> np.ndarray:
     """Single trees in a square: east, north, height over the ellipsoid, scale, kind."""
     (w, s), (e, n) = rough_lonlat(east, north), rough_lonlat(east + size, north + size)
     tiles = _tree_tiles(store, w - 1e-3, s - 1e-3, e + 1e-3, n + 1e-3)
+
+    def tile(at):
+        try:
+            return store.get(at[0])
+        except urllib.error.HTTPError as e:
+            # The index also lists tiles that don't exist, near the border; the server says 403
+            # to every address it doesn't know.
+            if e.code not in (403, 404):
+                raise
+            return b""
+
     with ThreadPoolExecutor(6) as pool:
-        data = list(pool.map(lambda t: store.get(t[0]), tiles))
+        data = list(pool.map(tile, tiles))
+    if tiles and not any(data):
+        raise ValueError(f"none of the {len(tiles)} tiles with trees can be read")
     rows = []
     for raw, (_, m) in zip(data, tiles, strict=True):
         for model, _, pos, scale, _ in _instances(raw):
